@@ -1,0 +1,49 @@
+:root {
+  --background: #111111;
+  --foreground: #f5f3ee;
+  --card: #191919;
+  --card-foreground: #f5f3ee;
+  --popover: #191919;
+  --popover-foreground: #f5f3ee;
+  --primary: #0d99ff;
+  --primary-foreground: #111111;
+  --secondary: #14ae5c;
+  --secondary-foreground: #f5f3ee;
+  --muted: #252525;
+  --muted-foreground: #92928e;
+  --accent: #0d99ff;
+  --accent-foreground: #111111;
+  --destructive: #f85149;
+  --border: #303030;
+  --input: #303030;
+  --ring: #0d99ff;
+  --radius: 0.5rem;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --font-sans: 'Inter', system-ui, sans-serif;
+  --font-display: 'Funnel Sans', 'Inter', sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, monospace;
+}

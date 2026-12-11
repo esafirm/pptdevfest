@@ -1,0 +1,13 @@
+/* Self-hosted fonts: the deck renders correctly offline (venue wifi).
+   Inter = tool UI, Funnel Sans = Ryo's design content, Geist Mono = code. */
+@import '@fontsource/inter/latin-400.css';
+@import '@fontsource/inter/latin-500.css';
+@import '@fontsource/inter/latin-600.css';
+@import '@fontsource/inter/latin-800.css';
+@import '@fontsource/funnel-sans/latin-300.css';
+@import '@fontsource/funnel-sans/latin-400.css';
+@import '@fontsource/funnel-sans/latin-500.css';
+@import '@fontsource/funnel-sans/latin-600.css';
+@import '@fontsource/geist-mono/latin-400.css';
+@import '@fontsource/geist-mono/latin-500.css';
+@import '@fontsource/geist-mono/latin-600.css';

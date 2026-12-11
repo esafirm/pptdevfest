@@ -1,0 +1,11 @@
+{
+  "title": "Vibe Product Engineering",
+  "description": "Ryo & Esa — Vibe Product Engineering, DevFest Bandung 2026.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

@@ -1,0 +1,31 @@
+@import './styles/fonts.css';
+@import 'tailwindcss';
+@import './styles/theme.css';
+
+@layer base {
+  :root { color-scheme: dark; }
+  html, body, #root { height: 100%; overflow: hidden; }
+  body { background: #111111; color: #f2f2f2; }
+  button { cursor: pointer; }
+  button:disabled { cursor: default; }
+  button:focus-visible, input:focus-visible { outline: 2px solid #0d99ff; outline-offset: 4px; }
+  ::selection { background: #0d99ff; color: #ffffff; }
+}
+
+@keyframes slide-enter {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@utility slide-enter { animation: slide-enter 350ms ease-out both; }
+
+@keyframes caret-blink {
+  0%, 50% { opacity: 1; }
+  50.01%, 100% { opacity: 0; }
+}
+
+@utility caret { animation: caret-blink 1.05s steps(1) infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .slide-enter, .caret { animation: none; }
+}

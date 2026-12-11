@@ -1,0 +1,1 @@
+{"name":"vibe-product-engineering-api","private":true,"type":"module","scripts":{"dev":"wrangler dev --local --port 8787"},"dependencies":{"wrangler":"^4.159.0"}}

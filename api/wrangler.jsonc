@@ -1,0 +1,33 @@
+{
+  // Comments API + live bridge for the deck.
+  // Deploy: `npx wrangler deploy` from this folder (creates the CommentsHub
+  // Durable Object on the first deploy via the migration below).
+  "name": "vibe-product-engineering-api",
+  "main": "worker.js",
+  "compatibility_date": "2026-09-01",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "vibe-product-engineering-comments",
+      "database_id": "818cdc5a-5aff-4fbc-8a23-f9bdd0bd99e3"
+    }
+  ],
+  "ai": { "binding": "AI" },
+  "durable_objects": {
+    "bindings": [{ "name": "HUB", "class_name": "CommentsHub" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CommentsHub"] }],
+  // Email digests: Cloudflare Email Service, sent from the viref.space Email Routing domain
+  // to verified destination addresses only (Workers Free plan).
+  "send_email": [{ "name": "MAILER" }],
+  "vars": {
+    "NOTIFY_FROM": "deck@viref.space"
+  },
+  // Recipients: variable NOTIFY_TO = {"Name":"email", ...}, set on the Worker
+  // (Settings → Variables and Secrets), kept out of the repo. keep_vars keeps it on deploy.
+  // Keep variables set in the dashboard (wrangler would remove them otherwise).
+  "keep_vars": true,
+  // The API has no use for per-version preview URLs.
+  "preview_urls": false,
+  "observability": { "enabled": true }
+}
