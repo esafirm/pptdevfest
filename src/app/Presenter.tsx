@@ -10,7 +10,7 @@ import {
   useDeckVersion,
 } from "./deck"
 import { NotesBlock } from "./Editing"
-import { SLOT, SlideMeter, projectedFinish, useTalkPlan } from "./Timing"
+import { SLOT, SlideMeter, projectedFinish, useTalkPlan } from "./Timing.tsx"
 import { clock as short } from "./timing"
 import { refreshSlides } from "./edits"
 import { refreshCanvas } from "./canvas"
