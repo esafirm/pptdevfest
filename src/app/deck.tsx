@@ -71,6 +71,14 @@ export const speakerColor: Record<Speaker, string> = {
   "Ryo + Esa": "#F5F5F5",
 }
 
+const pantun = [
+  ["Ryo", "Ke Lembang naik kuda,"],
+  ["Esa", "Pulangnya naik taksi."],
+  ["Ryo", "Katanya AI bisa semua,"],
+  ["Esa", "Coba suruh ambil konsumsi."],
+] as const
+const pantunNotes = pantun.map(([name, line]) => `${name}: ${line}`)
+
 /** The talk as written in this file. Added slides are merged in below. */
 const baseSlides: Slide[] = [
   {
@@ -200,6 +208,15 @@ const baseSlides: Slide[] = [
     speaker: "Ryo + Esa",
     chapter: "The experiment",
     note: "The brief: a money app for couples, one shared balance and one shared savings goal. Simple on purpose, so the difference is the people, not the app. Same starting point for both: an empty frame and an empty file. No finished design, no implementation.",
+  },
+  {
+    id: "experiment-note",
+    title: "Well, this is not how we do it.",
+    kind: "split",
+    speaker: "Esa",
+    chapter: "The experiment",
+    build: true,
+    note: "Well, this is not how we do it. Point at the empty frame and file. We actually start with a prompt and a few references.",
   },
   {
     id: "references",
@@ -336,7 +353,7 @@ const baseSlides: Slide[] = [
     kind: "canvas",
     speaker: "Ryo + Esa",
     chapter: "Closing",
-    note: "Pamit. Mau ke Kopdes dulu. Thank the audience and open the conversation — the terminal is waiting for questions.",
+    note: `${pantunNotes.join("\n")}\n\nLet the laugh land, then thank the audience and take questions.`,
   },
 ]
 
@@ -942,11 +959,11 @@ const INTROS: Record<string, { name: string; kicker: string; photo: string; colo
   "hi-esa": {
     name: "Esa",
     kicker: "Engineer",
-    photo: "esa",
+    photo: "esa-mn",
     color: C.esa,
     roles: [
-      { org: "Menolak Ngantor", logo: "menolak-ngantor", height: 3.6, role: "Founder" },
-      { org: "BandLab", logo: "bandlab", height: 2, role: "Staff Software Engineer" },
+      { org: "Menolak Ngantor", logo: "menolak-ngantor-wordmark", height: 4.1, role: "Founder", activity: "Work, money, and life" },
+      { org: "BandLab", logo: "bandlab", height: 2.75, role: "Staff Software Engineer", activity: "A platform for making and sharing music" },
     ],
   },
 }
@@ -972,7 +989,7 @@ function Intro({ id }: { id: string }) {
               const file = asset(LOGOS, item.logo)
               return (
                 <div key={item.org} className="flex items-center gap-[2cqw] border-t-[0.08cqw] border-[#E6E6E6] pt-[1.5cqw]">
-                  <span className="flex h-[3.8cqw] w-[13cqw] shrink-0 items-center gap-[0.7cqw]">
+                  <span className={`flex w-[13cqw] shrink-0 items-center gap-[0.7cqw] ${id === "hi-esa" ? "h-[5.2cqw]" : "h-[3.8cqw]"}`}>
                     {file && <img src={file} alt={item.mark ? "" : item.org} className="w-auto max-w-full object-contain object-left" style={{ height: cq(item.height ?? 2.4) }} />}
                     {(!file || item.mark) && <span className="whitespace-nowrap text-[1.3cqw] font-semibold tracking-[-0.01em]">{item.org}</span>}
                   </span>
@@ -1541,6 +1558,7 @@ function SlideContent({
       )
 
     case "experiment":
+    case "experiment-note":
       return (
         <>
           <Canvas page="Experiment · Ryo" zoom={false} style={{ right: "50%" }}>
@@ -1565,11 +1583,18 @@ function SlideContent({
               />
             </div>
           </Nvim>
-          <Across y={34.4} size={6} sub="Same brief: a money app for couples. Same empty start.">
+          <Across y={38.5} size={6} sub="Same brief: a money app for couples. Same empty start.">
             So we tried
             <br />
             something.
           </Across>
+          {slides[index].id === "experiment-note" && (
+            <FloatingNote preview={preview} centered>
+              Well, this is not
+              <br />
+              how we do it.
+            </FloatingNote>
+          )}
         </>
       )
 
@@ -1783,25 +1808,11 @@ function SlideContent({
       return (
         <>
           <Capability />
-          <div className={`absolute inset-0 bg-[#111111]/15 ${preview ? "" : "build-dim"}`} />
-          <div className="absolute rotate-[-3deg]" style={{ left: cq(47), top: cq(12.6), width: cq(42) }}>
-            <div
-              className={`rounded-[0.4cqw] bg-[#CFF3DD] p-[2.6cqw] shadow-[0_1.4cqw_3.2cqw_rgba(0,0,0,0.28),0_0.2cqw_0.5cqw_rgba(0,0,0,0.12)] ${preview ? "" : "build-pop"}`}
-            >
-              <Text size={1.35} className="text-[#2F5E44]">
-                Capability ≠ Expertise. In current conditions.
-              </Text>
-              <Display size={7.6} className="mt-[1cqw] leading-[0.95] text-[#0E2A1B]">
-                At least
-                <br />
-                for now.
-              </Display>
-              <p className="mt-[1.8cqw] text-right font-sans text-[1cqw] font-semibold text-[#2F5E44]">Esa</p>
-            </div>
-          </div>
-          <div className={preview ? "" : "build-pop-late"}>
-            <Cursor x={49.5} y={41.5} name="Esa" color={C.esa} />
-          </div>
+          <FloatingNote preview={preview}>
+            At least
+            <br />
+            for now.
+          </FloatingNote>
         </>
       )
 
@@ -2146,14 +2157,20 @@ function SlideContent({
               </div>
             </div>
           </Frame>
-          <Window dark title="zsh — devfest" x={54} y={24} w={40} h={21}>
-            <div className="p-[1.4cqw]">
+          <Window dark title="zsh — devfest" x={43} y={12} w={51} h={33}>
+            <div className="p-[2cqw]">
               <Terminal
-                size={1.3}
+                size={2}
                 lines={[
-                  <Prompt cwd="~/devfest">exit</Prompt>,
-                  "Pamit. Mau ke Kopdes dulu.",
+                  <Prompt cwd="~/devfest">cat pantun.txt</Prompt>,
                   "",
+                  ...pantun.map(([name, line]) => (
+                    <span lang="id" className="text-[#F5F5F5]">
+                      <span className="font-semibold" style={{ color: speakerColor[name] }}>{name}</span>
+                      {"  "}{line}
+                    </span>
+                  )),
+                  <span className="text-[1.35cqw] text-[#ADADAD]"># Slide generated by Astra 6.3 (Extra High)</span>,
                   <span>
                     <Prompt cwd="~/devfest">questions?</Prompt>
                     <Caret color="#E5E5E5" />
@@ -2173,6 +2190,27 @@ function SlideContent({
 }
 
 /* ----------------------------------------------------------- slide helpers */
+
+function FloatingNote({ preview, centered = false, children }: { preview: boolean; centered?: boolean; children: ReactNode }) {
+  return (
+    <div className="absolute inset-0 z-20">
+      <div className={`absolute inset-0 bg-[#111111]/15 ${preview ? "" : "build-dim"}`} />
+      <div className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rotate-[-3deg] ${centered ? "left-1/2 w-[44cqw]" : "left-[68%] w-[42cqw]"}`}>
+        <div
+          className={`rounded-[0.4cqw] bg-[#CFF3DD] p-[2.6cqw] shadow-[0_1.4cqw_3.2cqw_rgba(0,0,0,0.28),0_0.2cqw_0.5cqw_rgba(0,0,0,0.12)] ${preview ? "" : "build-pop"}`}
+        >
+          <Display size={centered ? 5 : 7.6} className="leading-[0.95] text-[#0E2A1B]">
+            {children}
+          </Display>
+          <p className={`text-right font-sans text-[1cqw] font-semibold text-[#2F5E44] ${centered ? "" : "mt-[1.8cqw]"}`}>Esa</p>
+        </div>
+        <div className={`absolute top-full ${preview ? "" : "build-pop-late"}`}>
+          <Cursor x={centered ? 37 : 2.5} y={-1} name="Esa" color={C.esa} />
+        </div>
+      </div>
+    </div>
+  )
+}
 
 /** "Capability ≠ Expertise", also the picture under its build step "At least for now." */
 function Capability() {
