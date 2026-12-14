@@ -155,14 +155,6 @@ const baseSlides: Slide[] = [
     note: "Making a product is easy now. So what is a designer's advantage? Users, interaction, visual hierarchy, product experience, and taste. The slide is its own example: hierarchy, spacing, redlines. Taste is not just making things pretty, and it can't be exported.",
   },
   {
-    id: "ai-slop",
-    title: "AI slop.",
-    kind: "canvas",
-    speaker: "Ryo",
-    chapter: "Designer POV",
-    note: "Ask the room first: what is AI slop? Maybe it already sounds familiar. Read the definition, it's not ours: Merriam-Webster made 'slop' its 2025 Word of the Year and defines it as low-quality digital content produced usually in quantity by AI. (Macquarie Dictionary picked 'AI slop' for 2025 too.) In design it looks like these four: four different prompts, a landing page, a dashboard, a pricing page and a habit app, and they all come back with the same font, the same purple, the same sparkles. Even Anthropic, the company behind Claude, wrote that without guidance an LLM will almost always land on Inter, purple gradients on white and minimal animation. It feels generic, like you've seen it somewhere before, because for now AI has no taste. The taste is us: how we judge what AI gives back. Keep for the debate later: Simon Willison, who helped popularise the word, says not all AI-generated content is slop, only what is mindlessly generated and pushed on people who didn't ask for it. So if it brings revenue or users are happy to use it, maybe that's fine.",
-  },
-  {
     id: "build-button",
     title: "AI gave me a suspicious new button.",
     kind: "canvas",
@@ -258,6 +250,14 @@ const baseSlides: Slide[] = [
     speaker: "Ryo + Esa",
     chapter: "The experiment",
     note: "AI filled the knowledge gaps and both of us produced something real. Errors are not the wall: Ryo pasted the terminal errors back to the agent and it fixed them. The wall was judgment. Ryo couldn't tell if the fix was the right one (safe? will it scale?), Esa couldn't tell which design was right. Same wall, both sides.",
+  },
+  {
+    id: "ai-slop",
+    title: "AI slop.",
+    kind: "canvas",
+    speaker: "Ryo",
+    chapter: "The experiment",
+    note: "Now we have results, and Esa is ready to ship. So, a word you've probably heard: AI slop. Ask the room first. Read the definition, it's not ours: Merriam-Webster made 'slop' its 2025 Word of the Year: low-quality digital content produced usually in quantity by AI. (Macquarie Dictionary picked 'AI slop' for 2025 too.) It's not only design: it can be code, copy, anything AI makes. In design it looks like these four: four different prompts, a landing page, a dashboard, a pricing page and a habit app, and they all come back with the same font, the same purple, the same sparkles. Even Anthropic, the company behind Claude, wrote that without guidance an LLM will almost always land on Inter, purple gradients on white and minimal animation. It feels generic, like you've seen it somewhere before, because for now AI has no taste. The taste is us: how we judge what AI gives back. That's the same wall we both hit: judgment. Keep for the debate later: Simon Willison, who helped popularise the word, says not all AI-generated content is slop, only what is mindlessly generated and pushed on people who didn't ask for it. So if it brings revenue or users are happy to use it, maybe that's fine.",
   },
   {
     id: "capability",
@@ -1176,7 +1176,7 @@ function SlideContent({
 
     case "ai-slop":
       return (
-        <Canvas page="Designer POV · Ryo">
+        <Canvas page="Experiment · Ryo">
           <At x={5.6} y={6.2} w={40}>
             <p className="font-sans text-[1.1cqw] text-[#0D99FF]">Ever heard of it?</p>
             <Display size={6} className="mt-[0.3cqw] leading-[1]">
@@ -1188,7 +1188,7 @@ function SlideContent({
               </Quote>
             </div>
             <Text size={1.55} className="mt-[1.5cqw] text-[#3F3F3F]">
-              In design: generic. Like you’ve seen it somewhere before. No soul.
+              It feels generic. Like you’ve seen it somewhere before. No&nbsp;soul.
             </Text>
             <div className="mt-[1.6cqw] border-l-[0.3cqw] border-[#141414] pl-[1.4cqw]">
               <Text size={2.1}>For now, AI has no taste.</Text>
