@@ -191,7 +191,7 @@ const baseSlides: Slide[] = [
     kind: "editor",
     speaker: "Esa",
     chapter: "Engineer POV",
-    note: "I have something. Designer, please tell me why this is terrible. Mirror of Ryo's 'Working code' slide: his console was red, Esa's build is green and the tests pass. Honestly it looks fine to me: clean, nothing obviously wrong. That's the point: the result is decent, but evaluating it is another skill. (For Ryo, if you want to call it out: the title 'Budget berdua' sits a few px right of the cards' edge, the Transport row has more padding than the others, three different greys for secondary text, four different corner radii, the button label isn't vertically centred, the 'Belanja rumah' amount is bolder than the rest, the currency is written two ways (Rp1.850.000 vs Rp 640.000), the '12 hari lagi' line fails contrast, the Tabungan tab icon is bigger than the others, and Esa's avatar is slightly oval.)",
+    note: "I have something. Designer, please tell me why this is terrible. Mirror of Ryo's 'Working code' slide: there the console was red; here it just works. This is Esa's real app, Duet (github.com/esafirm/devfest-bandung-2026-personal-finance). Honestly it looks fine to Esa: clean, nothing obviously wrong. That's the point: the result is decent, but evaluating it is another skill. Ryo points at what a designer would question.",
   },
   {
     id: "the-problem",
@@ -688,128 +688,6 @@ function EsaAppMock() {
             <span className="mt-[0.2cqw] block">{label}</span>
           </span>
         ))}
-      </div>
-    </div>
-  )
-}
-
-/** Small line icons for the phone mock. */
-const PHONE_ICONS: Record<string, string> = {
-  food: "M7 3v8m-2-8v4a2 2 0 0 0 4 0V3m6 0c-1.7 1-2.5 2.8-2.5 5s.8 3 2.5 3m0-8v18M7 11v10",
-  car: "M5 16h14M6.5 16l1.2-5.2A2 2 0 0 1 9.6 9.2h4.8a2 2 0 0 1 1.9 1.6L17.5 16M5 16v3m14-3v3M8 13.5h.01M16 13.5h.01",
-  home: "m4 11 8-6.5 8 6.5M6 9.5V20h12V9.5",
-  film: "M4 5h16v14H4zM8 5v14m8-14v14M4 9.5h4m8 0h4M4 14.5h4m8 0h4",
-  wallet: "M4 7.5h14a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zm0 0V6a2 2 0 0 1 2-2h10m-1 10h.01",
-  chart: "M5 20V10m5 10V4m5 16v-7m5 7v-4",
-  target: "M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16Zm0-4a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z",
-  user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0",
-}
-const PhoneIcon = ({ name, size, color, stroke = 1.8 }: { name: string; size: number; color: string; stroke?: number }) => (
-  <svg viewBox="0 0 24 24" style={{ width: cq(size), height: cq(size) }} fill="none" stroke={color} strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d={PHONE_ICONS[name]} />
-  </svg>
-)
-
-/**
- * Esa's "I have something": a money app for two, drawn as a phone screenshot. A different design
- * from both real outputs of the experiment. It looks fine at a glance; the flaws are the kind only
- * a designer catches (listed in the slide's notes so Ryo can point at them).
- */
-function BudgetPhone() {
-  const rows: { name: string; icon: string; tone: string; tint: string; spent: string; of: string; pct: number; pad: number; weight: number }[] = [
-    { name: "Makan & jajan", icon: "food", tone: "#EA580C", tint: "#FFEDD5", spent: "Rp1.850.000", of: "dari 2.000.000", pct: 92, pad: 0.7, weight: 600 },
-    { name: "Transport", icon: "car", tone: "#2563EB", tint: "#DBEAFE", spent: "Rp 640.000", of: "dari 1.000.000", pct: 64, pad: 0.88, weight: 600 },
-    { name: "Belanja rumah", icon: "home", tone: "#059669", tint: "#D1FAE5", spent: "Rp1.210.000", of: "dari 2.500.000", pct: 48, pad: 0.7, weight: 700 },
-    { name: "Hiburan", icon: "film", tone: "#7C3AED", tint: "#EDE9FE", spent: "Rp380.000", of: "dari 800.000", pct: 47, pad: 0.7, weight: 600 },
-  ]
-  const tabs: [string, string, number][] = [
-    ["wallet", "Beranda", 1.35],
-    ["chart", "Budget", 1.35],
-    ["target", "Tabungan", 1.5],
-    ["user", "Profil", 1.35],
-  ]
-  return (
-    <div className="relative flex h-full flex-col overflow-hidden bg-[#F6F7F9] font-sans text-[#111827]">
-      {/* status bar + dynamic island */}
-      <div className="relative flex h-[2.6cqw] shrink-0 items-center justify-between px-[1.6cqw] text-[0.78cqw] font-semibold">
-        <span>9:41</span>
-        <span className="absolute left-1/2 top-[0.55cqw] h-[1.45cqw] w-[5.4cqw] -translate-x-1/2 rounded-full bg-black" />
-        <span className="flex items-center gap-[0.3cqw]">
-          <span className="flex items-end gap-[0.08cqw]">
-            {[0.35, 0.5, 0.65, 0.8].map((h) => (
-              <span key={h} className="w-[0.16cqw] rounded-[0.04cqw] bg-[#111827]" style={{ height: cq(h) }} />
-            ))}
-          </span>
-          <span className="ml-[0.2cqw] h-[0.7cqw] w-[1.35cqw] rounded-[0.2cqw] border-[0.08cqw] border-[#111827] p-[0.08cqw]">
-            <span className="block h-full w-[78%] rounded-[0.1cqw] bg-[#111827]" />
-          </span>
-        </span>
-      </div>
-      <div className="flex min-h-0 flex-1 flex-col px-[1.3cqw] pt-[0.5cqw]">
-        <div className="flex items-center justify-between">
-          <span className="text-[0.74cqw] font-medium text-[#71717A]">Desember 2026 ▾</span>
-          <span className="flex">
-            <span className="flex h-[1.5cqw] w-[1.62cqw] items-center justify-center rounded-full bg-[#111827] text-[0.6cqw] font-semibold text-white">E</span>
-            <span className="-ml-[0.4cqw] flex h-[1.5cqw] w-[1.5cqw] items-center justify-center rounded-full border-[0.12cqw] border-[#F6F7F9] bg-[#F59E0B] text-[0.6cqw] font-semibold text-white">S</span>
-          </span>
-        </div>
-        <p className="mt-[0.3cqw] pl-[0.14cqw] text-[1.45cqw] font-semibold tracking-[-0.02em]">Budget berdua</p>
-
-        <div className="mt-[0.8cqw] rounded-[1cqw] border-[0.06cqw] border-[#E5E7EB] bg-white p-[1cqw]">
-          <p className="text-[0.7cqw] text-[#6B7280]">Sisa bulan ini</p>
-          <p className="mt-[0.1cqw] text-[2.05cqw] font-bold leading-[1.1] tracking-[-0.03em]">Rp 3.920.000</p>
-          <p className="mt-[0.15cqw] text-[0.64cqw] text-[#C4C4C8]">dari Rp 8.000.000 · 12 hari lagi</p>
-          <div className="mt-[0.7cqw] flex h-[0.5cqw] gap-[0.12cqw] overflow-hidden rounded-full">
-            {rows.map((row) => (
-              <span key={row.name} style={{ width: `${row.pct / 7}%`, background: row.tone }} />
-            ))}
-            <span className="flex-1 bg-[#E5E7EB]" />
-          </div>
-        </div>
-
-        <div className="mt-[1cqw] flex items-baseline justify-between">
-          <span className="text-[0.9cqw] font-semibold">Kategori</span>
-          <span className="text-[0.66cqw] font-medium text-[#2563EB]">Lihat semua</span>
-        </div>
-        <div className="mt-[0.45cqw] overflow-hidden rounded-[0.7cqw] bg-white">
-          {rows.map((row, at) => (
-            <div key={row.name} className={`flex items-center gap-[0.7cqw] px-[0.8cqw] ${at ? "border-t-[0.06cqw] border-[#F1F1F3]" : ""}`} style={{ paddingTop: cq(row.pad), paddingBottom: cq(row.pad) }}>
-              <span className="flex size-[1.9cqw] shrink-0 items-center justify-center rounded-[0.5cqw]" style={{ background: row.tint }}>
-                <PhoneIcon name={row.icon} size={1.05} color={row.tone} />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="flex items-baseline justify-between">
-                  <span className="text-[0.8cqw] font-medium">{row.name}</span>
-                  <span className="text-[0.8cqw]" style={{ fontWeight: row.weight }}>
-                    {row.spent}
-                  </span>
-                </span>
-                <span className="mt-[0.3cqw] flex items-center gap-[0.5cqw]">
-                  <span className="h-[0.26cqw] flex-1 overflow-hidden rounded-[0.08cqw] bg-[#EEF0F3]">
-                    <span className="block h-full" style={{ width: `${row.pct}%`, background: row.tone }} />
-                  </span>
-                  <span className="text-[0.58cqw] text-[#8B8B8B]">{row.of}</span>
-                </span>
-              </span>
-            </div>
-          ))}
-        </div>
-
-        <span className="mt-[0.9cqw] block rounded-[0.45cqw] bg-[#111827] pb-[0.95cqw] pt-[0.72cqw] text-center text-[0.8cqw] font-semibold text-white">
-          + Catat pengeluaran
-        </span>
-      </div>
-      {/* tab bar */}
-      <div className="shrink-0 border-t-[0.06cqw] border-[#E5E7EB] bg-white pb-[1cqw] pt-[0.55cqw]">
-        <div className="grid grid-cols-4">
-          {tabs.map(([icon, label, size], at) => (
-            <span key={label} className="flex flex-col items-center gap-[0.15cqw] text-[0.56cqw]" style={{ color: at === 1 ? "#111827" : "#9CA3AF" }}>
-              <PhoneIcon name={icon} size={size} color={at === 1 ? "#111827" : "#9CA3AF"} stroke={at === 1 ? 2 : 1.8} />
-              {label}
-            </span>
-          ))}
-        </div>
-        <span className="mx-auto mt-[0.6cqw] block h-[0.25cqw] w-[6.4cqw] rounded-full bg-[#111827]" />
       </div>
     </div>
   )
@@ -1484,14 +1362,14 @@ function SlideContent({
 
     case "i-have-something":
       // Mirrors Ryo's "Working code" slide: the statement on the left, the running app on the right.
-      // Ryo's console was red; Esa's build is green. What's wrong here only a designer sees.
+      // The app is Esa's real one (Duet, github.com/esafirm/devfest-bandung-2026-personal-finance).
       return (
         <>
           <Nvim
-            title="esa@macbook: ~/berdua — nvim src/Home.tsx"
-            buffers={["Home.tsx", "engineer-pov.md"]}
-            status={{ mode: "NORMAL", branch: "main", file: "src/Home.tsx", right: ["utf-8", "typescriptreact", "2:1"] }}
-            cmdline=":!open -a Simulator"
+            title="esa@macbook: ~/duet — nvim app.js"
+            buffers={["app.js", "index.html", "styles.css"]}
+            status={{ mode: "NORMAL", branch: "main", file: "app.js", right: ["utf-8", "javascript", "2:1"] }}
+            cmdline=":!open http://localhost:8000"
           >
             <div className="pt-[2cqw]">
               <NvimBuffer
@@ -1511,24 +1389,31 @@ function SlideContent({
                 style={{ background: NV.bar, borderColor: NV.gutter }}
               >
                 <p>
-                  <NvPrompt cwd="~/berdua">npm run build</NvPrompt>
+                  <NvPrompt cwd="~/duet">python3 -m http.server 8000</NvPrompt>
                 </p>
-                <p style={{ color: NV.green }}>✓ built in 1.4s · 0 errors · 0 warnings</p>
+                <p style={{ color: NV.dim }}>Serving HTTP on port 8000 …</p>
                 <p>
-                  <NvPrompt cwd="~/berdua">npm test</NvPrompt>
+                  <NvPrompt cwd="~/duet">open http://localhost:8000</NvPrompt>
                 </p>
-                <p style={{ color: NV.green }}>✓ 48 passed</p>
+                <p style={{ color: NV.green }}>✓ it works</p>
               </div>
             </div>
           </Nvim>
-          <div
-            className="absolute rounded-[3.2cqw] bg-[#0A0A0B] p-[0.5cqw] shadow-[0_1cqw_2.6cqw_rgba(0,0,0,0.45),0_0_0_0.12cqw_#2A2B33]"
-            style={{ left: cq(68), top: cq(5.2), height: cq(46), width: cq(46 * 0.485) }}
-          >
-            <div className="h-full overflow-hidden rounded-[2.75cqw]">
-              <BudgetPhone />
+          {images[1] ? (
+            <img
+              src={images[1]}
+              alt="Esa's app, Duet, on an iPhone"
+              className="absolute max-w-none object-contain"
+              style={{ left: cq(67.4), top: cq(4.6), height: cq(47), width: cq(47 * 0.4836), filter: "drop-shadow(0 1cqw 2cqw rgba(0,0,0,0.45))" }}
+            />
+          ) : (
+            <div
+              className="absolute overflow-hidden rounded-[3cqw] border-[0.6cqw] border-[#0A0A0B]"
+              style={{ left: cq(67.4), top: cq(4.6), height: cq(47), width: cq(47 * 0.4836) }}
+            >
+              <EsaAppMock />
             </div>
-          </div>
+          )}
         </>
       )
 
@@ -1569,7 +1454,7 @@ function SlideContent({
             </Frame>
           </Canvas>
           <Nvim
-            title="esa@macbook: ~/berdua — nvim"
+            title="esa@macbook: ~/duet — nvim"
             buffers={["[No Name]"]}
             status={{ mode: "INSERT", branch: "main", file: "[No Name]", right: ["Esa", "3:1"] }}
             cmdline={<span className="font-semibold">-- INSERT --</span>}
@@ -1675,7 +1560,7 @@ function SlideContent({
             <span />
           </Canvas>
           <Nvim
-            title="esa@macbook: ~/berdua — nvim"
+            title="esa@macbook: ~/duet — nvim"
             buffers={["esa-ai-output"]}
             status={{ mode: "NORMAL", branch: "main", file: "esa-ai-output", right: ["Esa + AI"] }}
             style={{ left: "50%" }}
@@ -1756,7 +1641,7 @@ function SlideContent({
             </Frame>
           </Canvas>
           <Nvim
-            title="esa@macbook: ~/berdua — nvim"
+            title="esa@macbook: ~/duet — nvim"
             buffers={["review"]}
             status={{ mode: "NORMAL", branch: "main", file: "review", right: ["Esa + AI"] }}
             style={{ left: "50%" }}
