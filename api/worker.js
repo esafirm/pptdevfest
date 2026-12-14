@@ -16,6 +16,9 @@
 // Email digests (binding MAILER, Cloudflare Email Service): every write also hands a short
 // event to the hub, which waits for a quiet moment (~90 s, at most 5 min) and emails one
 // digest per person (vars NOTIFY_TO, NOTIFY_FROM), leaving out what that person did themselves.
+// Edit canvas (tables canvas, canvas_images, canvas_fonts): Canva-style edits on any slide,
+// one JSON doc per slide (moves/scale/text/font on the slide's own elements + new layers),
+// pictures for image placeholders, and fonts (Google Fonts names or uploaded font files).
 // Optional secret REVIEW_KEY: when set, every HTTP request must send it in x-review-key.
 // The live channel carries no comment content, only "something changed", so it needs no key.
 
@@ -40,6 +43,10 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS slides (id TEXT PRIMARY KEY, after_id TEXT NOT NULL, layout TEXT NOT NULL, kicker TEXT NOT NULL DEFAULT '', title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', speaker TEXT NOT NULL, author TEXT NOT NULL, client TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, thread TEXT, image_at TEXT)",
   // One photo per added slide, base64 (kept small: the deck resizes before upload).
   "CREATE TABLE IF NOT EXISTS slide_images (slide TEXT PRIMARY KEY, type TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT NOT NULL)",
+  // Edit canvas: one doc per slide, pictures for placeholders, and fonts.
+  "CREATE TABLE IF NOT EXISTS canvas (slide TEXT PRIMARY KEY, doc TEXT NOT NULL, updated_at TEXT NOT NULL, by TEXT)",
+  "CREATE TABLE IF NOT EXISTS canvas_images (id TEXT PRIMARY KEY, type TEXT NOT NULL, data TEXT NOT NULL, client TEXT NOT NULL, created_at TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS canvas_fonts (id TEXT PRIMARY KEY, family TEXT NOT NULL, source TEXT NOT NULL, type TEXT, data TEXT, updated_at TEXT NOT NULL)",
 ];
 // Columns added after a table first shipped (the error for an existing column is expected).
 const UPGRADES = ["ALTER TABLE slides ADD COLUMN thread TEXT", "ALTER TABLE slides ADD COLUMN image_at TEXT"];
@@ -51,6 +58,101 @@ const SPEAKERS = ["Ryo", "Esa", "Ryo + Esa"];
 const MAX_SLIDES = 40;
 const SLIDE_FIELDS = "id, after_id, layout, kicker, title, body, note, speaker, author, created_at, updated_at, thread, image_at";
 const MAX_FIX_SLIDES = 3;
+
+const FONT_TYPES = ["font/woff2", "font/woff", "font/ttf", "font/otf"];
+const MAX_FONT_BYTES = 1_400_000;
+const MAX_FONTS = 24;
+const MAX_CANVAS_IMAGES = 300;
+const MAX_CANVAS_DOC = 96_000;
+const FONT_NAME = /^[A-Za-z0-9][A-Za-z0-9 -]{0,47}$/;
+const CANVAS_IMAGE = /^[a-z0-9]{8,32}$/;
+const CANVAS_PATH = /^\d{1,3}(\.\d{1,3}){0,40}$/;
+const CANVAS_TAG = /^[a-z][a-z0-9-]{0,20}$/;
+const COLOR = /^#[0-9A-Fa-f]{3,8}$/;
+
+/** Keeps only known fields with sane values; anything else is dropped. */
+function cleanCanvasDoc(input) {
+  if (!input || typeof input !== "object") return null;
+  const num = (value, min, max) => (typeof value === "number" && Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value * 1000) / 1000)) : undefined);
+  const str = (value, max) => (typeof value === "string" && value.length <= max && !CONTROL.test(value.replace(/\n/g, "")) ? value : undefined);
+  const font = (value) => (typeof value === "string" && FONT_NAME.test(value) ? value : undefined);
+  const color = (value) => (typeof value === "string" && COLOR.test(value) ? value : undefined);
+  const image = (value) => (typeof value === "string" && CANVAS_IMAGE.test(value) ? value : undefined);
+  const prune = (object) => {
+    for (const key of Object.keys(object)) if (object[key] === undefined) delete object[key];
+    return object;
+  };
+  const nodes = {};
+  if (input.nodes && typeof input.nodes === "object")
+    for (const [path, edit] of Object.entries(input.nodes).slice(0, 300)) {
+      if (!CANVAS_PATH.test(path) || !edit || typeof edit !== "object" || !CANVAS_TAG.test(edit.tag)) continue;
+      const clean = prune({
+        tag: edit.tag,
+        x: num(edit.x, -200, 200),
+        y: num(edit.y, -200, 200),
+        s: num(edit.s, 0.05, 10),
+        r: num(edit.r, -360, 360),
+        hide: edit.hide === true ? true : undefined,
+        text: str(edit.text, 2000),
+        font: font(edit.font),
+        size: num(edit.size, 0.1, 40),
+        weight: num(edit.weight, 100, 900),
+        color: color(edit.color),
+        src: image(edit.src),
+      });
+      if (Object.keys(clean).length > 1) nodes[path] = clean;
+    }
+  const layers = [];
+  if (Array.isArray(input.layers))
+    for (const layer of input.layers.slice(0, 80)) {
+      if (!layer || typeof layer !== "object" || !/^l[a-z0-9]{4,20}$/.test(layer.id) || !["text", "image", "shape"].includes(layer.kind)) continue;
+      layers.push(
+        prune({
+          id: layer.id,
+          kind: layer.kind,
+          x: num(layer.x, -100, 200) ?? 0,
+          y: num(layer.y, -100, 200) ?? 0,
+          w: num(layer.w, 0.5, 300) ?? 10,
+          h: num(layer.h, 0.5, 300) ?? 10,
+          r: num(layer.r, -360, 360) ?? 0,
+          o: num(layer.o, 0, 1),
+          text: str(layer.text, 4000),
+          font: font(layer.font),
+          size: num(layer.size, 0.1, 40),
+          weight: num(layer.weight, 100, 900),
+          color: color(layer.color),
+          align: ["left", "center", "right"].includes(layer.align) ? layer.align : undefined,
+          line: num(layer.line, 0.5, 4),
+          image: layer.image === null ? null : image(layer.image),
+          fit: ["cover", "contain"].includes(layer.fit) ? layer.fit : undefined,
+          label: str(layer.label, 40),
+          fill: color(layer.fill),
+          radius: num(layer.radius, 0, 100),
+          ellipse: layer.ellipse === true ? true : undefined,
+        }),
+      );
+    }
+  return { nodes, layers };
+}
+
+async function canvasState(env) {
+  const [docs, fonts] = await env.DB.batch([
+    env.DB.prepare("SELECT slide, doc, updated_at, by FROM canvas"),
+    env.DB.prepare("SELECT id, family, source, type AS format, updated_at FROM canvas_fonts ORDER BY updated_at"),
+  ]);
+  return {
+    docs: docs.results.map((row) => {
+      let doc = null;
+      try {
+        doc = JSON.parse(row.doc);
+      } catch {
+        // A broken row shows as no edits.
+      }
+      return { slide: row.slide, doc, updated_at: row.updated_at, by: row.by };
+    }),
+    fonts: fonts.results,
+  };
+}
 
 const AI_MODELS = ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/meta/llama-3.1-8b-instruct"];
 const AI_PER_MINUTE = 6;
@@ -121,6 +223,9 @@ const VERBS = {
   "slide-deleted": "deleted the slide",
   "photo-added": "added a photo to",
   "photo-removed": "removed the photo from",
+  canvas: "edited the canvas of",
+  "canvas-reset": "reset the canvas of",
+  "font-added": "added a font:",
 };
 const MAX_SOCKETS = 500;
 
@@ -156,7 +261,9 @@ export class CommentsHub extends DurableObject {
   /** One change worth an email. Batched: the digest goes out after a quiet moment. */
   async notify(event) {
     const events = (await this.ctx.storage.get("events")) || [];
-    events.push({ ...event, at: Date.now() });
+    // Dragging things around saves many times: one line per person and slide is enough.
+    const repeat = event.kind === "canvas" && events.some((item) => item.kind === "canvas" && item.slide === event.slide && item.actor === event.actor);
+    if (!repeat) events.push({ ...event, at: Date.now() });
     await this.ctx.storage.put("events", events.slice(-200));
     const first = events[0].at;
     const quiet = Number(this.env.DIGEST_MS) || DIGEST_QUIET; // DIGEST_MS: shorter wait for local tests
@@ -252,7 +359,7 @@ function headers(request) {
   return {
     "Access-Control-Allow-Origin": ORIGINS.includes(origin) ? origin : ORIGINS[0],
     "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "content-type, x-review-key, x-client-id, x-review-name",
+    "Access-Control-Allow-Headers": "content-type, x-review-key, x-client-id, x-review-name, x-font-family",
     "Access-Control-Max-Age": "86400",
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
@@ -605,7 +712,8 @@ export default {
     }
 
     const imagePath = parts[0] === "slides" && parts.length === 3 && parts[2] === "image";
-    if (!["comments", "changes", "fix", "overrides", "slides"].includes(parts[0]) || (parts.length > 2 && !imagePath))
+    const canvasFile = parts[0] === "canvas" && parts.length === 3 && (parts[1] === "images" || parts[1] === "fonts");
+    if (!["comments", "changes", "fix", "overrides", "slides", "canvas"].includes(parts[0]) || (parts.length > 2 && !imagePath && !canvasFile))
       return fail(request, 404, "Not found.");
     if (parts[0] === "changes" && (parts.length > 1 || request.method !== "GET")) return fail(request, 404, "Not found.");
 
@@ -654,6 +762,44 @@ export default {
       }
     }
 
+    // Edit canvas: everyone's edits, pictures and fonts are part of the deck, so reading needs no key.
+    if (parts[0] === "canvas" && request.method === "GET") {
+      try {
+        await migrate(env.DB);
+        if (parts.length === 1) return reply(request, 200, await canvasState(env));
+        if (canvasFile && parts[1] === "images") {
+          if (!CANVAS_IMAGE.test(parts[2])) return new Response("No image.", { status: 404 });
+          const row = await env.DB.prepare("SELECT type, data FROM canvas_images WHERE id = ?").bind(parts[2]).first();
+          if (!row) return new Response("No image.", { status: 404, headers: { "Cache-Control": "no-store" } });
+          return new Response(fromBase64(row.data), {
+            headers: {
+              "Content-Type": row.type,
+              "Cache-Control": "public, max-age=31536000, immutable",
+              "X-Content-Type-Options": "nosniff",
+              "Content-Security-Policy": "default-src 'none'",
+            },
+          });
+        }
+        if (canvasFile && parts[1] === "fonts") {
+          const row = await env.DB.prepare("SELECT type, data FROM canvas_fonts WHERE id = ? AND source = 'upload'").bind(parts[2]).first();
+          if (!row || !row.data) return new Response("No font.", { status: 404, headers: { "Cache-Control": "no-store" } });
+          return new Response(fromBase64(row.data), {
+            headers: {
+              "Content-Type": row.type,
+              // Fonts load through CORS (FontFace), from the deck's origin.
+              "Access-Control-Allow-Origin": "*",
+              "Cache-Control": "public, max-age=31536000, immutable",
+              "X-Content-Type-Options": "nosniff",
+            },
+          });
+        }
+        return fail(request, 404, "Not found.");
+      } catch (error) {
+        console.error("canvas read", error);
+        return fail(request, 500, "Database error. Try again.");
+      }
+    }
+
     if (env.REVIEW_KEY && request.headers.get("x-review-key") !== env.REVIEW_KEY)
       return fail(request, 401, "Review key required.");
 
@@ -667,6 +813,117 @@ export default {
       if (parts[0] === "changes") {
         const row = await env.DB.prepare("SELECT value FROM meta WHERE key = 'version'").first();
         return reply(request, 200, { version: row ? row.value : 0 });
+      }
+
+      if (parts[0] === "canvas") {
+        if (!CLIENT.test(client)) return fail(request, 400, "Missing client id.");
+        const now = new Date().toISOString();
+        const actor = nameHeader(request) || "Someone";
+
+        // A picture for an image placeholder (or to replace a slide's image).
+        if (parts[1] === "images" && parts.length === 2) {
+          if (request.method !== "POST") return fail(request, 405, "Method not allowed.");
+          const type = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+          if (!IMAGE_TYPES.includes(type)) return fail(request, 415, "Send a JPG, PNG or WebP image.");
+          const bytes = new Uint8Array(await request.arrayBuffer());
+          if (bytes.length === 0) return fail(request, 400, "The image is empty.");
+          if (bytes.length > MAX_IMAGE_BYTES) return fail(request, 413, "The image is too large (max 900 KB after resizing).");
+          const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM canvas_images").first();
+          if (count && count.n >= MAX_CANVAS_IMAGES) return fail(request, 400, "The deck already holds the maximum number of canvas images.");
+          const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM canvas_images WHERE client = ? AND created_at > ?")
+            .bind(client, new Date(Date.now() - 60_000).toISOString())
+            .first();
+          if (recent && recent.n >= 20) return fail(request, 429, "Too many images in a minute. Wait a moment.");
+          const imageId = crypto.randomUUID().replace(/-/g, "").slice(0, 20);
+          await env.DB.prepare("INSERT INTO canvas_images (id, type, data, client, created_at) VALUES (?, ?, ?, ?, ?)")
+            .bind(imageId, type, toBase64(bytes), client, now)
+            .run();
+          return reply(request, 200, { id: imageId });
+        }
+
+        // Fonts: a Google Font by name (JSON) or an uploaded font file (raw body + x-font-family).
+        if (parts[1] === "fonts") {
+          if (request.method === "DELETE" && parts.length === 3) {
+            await writeAndSignal(env, ctx, [env.DB.prepare("DELETE FROM canvas_fonts WHERE id = ?").bind(parts[2])]);
+            return reply(request, 200, await canvasState(env));
+          }
+          if (request.method !== "POST" || parts.length !== 2) return fail(request, 405, "Method not allowed.");
+          const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM canvas_fonts").first();
+          const type = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+          if (type === "application/json") {
+            const input = await request.json().catch(() => null);
+            const family = input && typeof input.family === "string" ? input.family.trim().replace(/\s+/g, " ") : "";
+            if (!FONT_NAME.test(family)) return fail(request, 400, "Use letters, numbers, spaces or hyphens for the font name.");
+            const existing = await env.DB.prepare("SELECT id FROM canvas_fonts WHERE lower(family) = lower(?)").bind(family).first();
+            if (!existing) {
+              if (count && count.n >= MAX_FONTS) return fail(request, 400, `The deck already has ${MAX_FONTS} added fonts.`);
+              await writeAndSignal(env, ctx, [
+                env.DB.prepare("INSERT INTO canvas_fonts (id, family, source, type, data, updated_at) VALUES (?, ?, 'google', NULL, NULL, ?)").bind(
+                  `g${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`,
+                  family,
+                  now,
+                ),
+              ]);
+              notice(env, ctx, { kind: "font-added", actor, title: family });
+            }
+            return reply(request, 200, await canvasState(env));
+          }
+          if (!FONT_TYPES.includes(type)) return fail(request, 415, "Send a .woff2, .woff, .ttf or .otf font.");
+          let family = "";
+          try {
+            family = decodeURIComponent(request.headers.get("x-font-family") || "").trim().replace(/\s+/g, " ");
+          } catch {
+            family = "";
+          }
+          if (!FONT_NAME.test(family)) return fail(request, 400, "Use letters, numbers, spaces or hyphens for the font name.");
+          const bytes = new Uint8Array(await request.arrayBuffer());
+          if (bytes.length === 0) return fail(request, 400, "The font file is empty.");
+          if (bytes.length > MAX_FONT_BYTES) return fail(request, 413, "The font file is over 1.4 MB. Use a .woff2 version.");
+          const existing = await env.DB.prepare("SELECT id FROM canvas_fonts WHERE lower(family) = lower(?)").bind(family).first();
+          if (!existing && count && count.n >= MAX_FONTS) return fail(request, 400, `The deck already has ${MAX_FONTS} added fonts.`);
+          const fontId = existing ? existing.id : `u${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+          await writeAndSignal(env, ctx, [
+            env.DB.prepare(
+              "INSERT INTO canvas_fonts (id, family, source, type, data, updated_at) VALUES (?, ?, 'upload', ?, ?, ?) ON CONFLICT(id) DO UPDATE SET family = excluded.family, source = 'upload', type = excluded.type, data = excluded.data, updated_at = excluded.updated_at",
+            ).bind(fontId, family, type, toBase64(bytes), now),
+          ]);
+          notice(env, ctx, { kind: "font-added", actor, title: family });
+          return reply(request, 200, await canvasState(env));
+        }
+
+        // One slide's canvas: save (replace) or reset.
+        const slide = parts[1];
+        if (parts.length !== 2 || !SLIDE.test(slide || "")) return fail(request, 404, "Not found.");
+        if (request.method === "POST") {
+          const raw = await request.text();
+          if (raw.length > MAX_CANVAS_DOC * 2) return fail(request, 413, "Too many canvas edits on one slide.");
+          let input = null;
+          try {
+            input = JSON.parse(raw);
+          } catch {
+            return fail(request, 400, "Send JSON.");
+          }
+          const doc = cleanCanvasDoc(input && input.doc);
+          if (!doc) return fail(request, 400, "Send {doc: {nodes, layers}}.");
+          const text = JSON.stringify(doc);
+          if (text.length > MAX_CANVAS_DOC) return fail(request, 413, "Too many canvas edits on one slide.");
+          const empty = doc.layers.length === 0 && Object.keys(doc.nodes).length === 0;
+          await writeAndSignal(env, ctx, [
+            empty
+              ? env.DB.prepare("DELETE FROM canvas WHERE slide = ?").bind(slide)
+              : env.DB.prepare(
+                  "INSERT INTO canvas (slide, doc, updated_at, by) VALUES (?, ?, ?, ?) ON CONFLICT(slide) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at, by = excluded.by",
+                ).bind(slide, text, now, actor),
+          ]);
+          notice(env, ctx, { kind: empty ? "canvas-reset" : "canvas", actor, slide });
+          return reply(request, 200, { slide, doc, updated_at: now });
+        }
+        if (request.method === "DELETE") {
+          await writeAndSignal(env, ctx, [env.DB.prepare("DELETE FROM canvas WHERE slide = ?").bind(slide)]);
+          notice(env, ctx, { kind: "canvas-reset", actor, slide });
+          return reply(request, 200, { slide, doc: null });
+        }
+        return fail(request, 405, "Method not allowed.");
       }
 
       // Instant fix, step 1: ask the AI for text edits. Nothing is saved yet.
@@ -957,6 +1214,7 @@ export default {
             env.DB.prepare("DELETE FROM comments WHERE slide = ?").bind(id),
             env.DB.prepare("DELETE FROM overrides WHERE slide = ?").bind(id),
             env.DB.prepare("DELETE FROM slide_images WHERE slide = ?").bind(id),
+            env.DB.prepare("DELETE FROM canvas WHERE slide = ?").bind(id),
             env.DB.prepare("DELETE FROM slides WHERE id = ?").bind(id),
           ]);
           notice(env, ctx, { kind: "slide-deleted", actor: nameHeader(request) || "Someone", slide: id, title: existing.title });

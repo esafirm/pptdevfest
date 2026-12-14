@@ -1,6 +1,9 @@
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { applyTexts, textMap, useOverrideState } from "./overrides"
 import { REVIEW_API } from "./api"
+import { applyNodeEdits, useCanvasDoc } from "./canvas"
+import type { Touched } from "./canvas"
+import { CanvasLayers } from "./CanvasLayers"
 import type { ReactNode } from "react"
 import {
   C,
@@ -2020,6 +2023,9 @@ export function SlideFrame({
   const overrides = useOverrideState()
   const id = slides[index]?.id ?? ""
   const map = useMemo(() => textMap(overrides, id), [overrides, id])
+  // Edit canvas: moves, text, fonts… on the slide's own elements (see canvas.ts).
+  const canvas = useCanvasDoc(id)
+  const touched = useRef<Touched>(new Map())
   useLayoutEffect(() => {
     const element = root.current
     if (!element) return
@@ -2028,14 +2034,15 @@ export function SlideFrame({
     const run = () => {
       observer.disconnect()
       applyTexts(element, map)
+      applyNodeEdits(element, canvas.nodes, touched.current)
       observer.observe(element, options)
     }
     run()
     return () => observer.disconnect()
-  }, [map, index])
+  }, [map, index, canvas])
 
   return (
-    <div className="relative aspect-video w-full overflow-hidden bg-[#E5E5E5] @container">
+    <div className="relative aspect-video w-full overflow-hidden bg-[#E5E5E5] @container" data-slide-frame={preview ? undefined : id}>
       <div
         ref={root}
         data-slide-root={preview ? undefined : id}
@@ -2044,6 +2051,7 @@ export function SlideFrame({
       >
         <SlideContent index={index} images={images} preview={preview} />
       </div>
+      <CanvasLayers key={`layers-${index}`} slide={id} animate={!preview} />
     </div>
   )
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { REVIEW_API } from "./api"
 import { refreshOverrides, setOverrides } from "./overrides"
 import { applySlides, refreshSlides } from "./edits"
+import { refreshCanvas } from "./canvas"
 import type { SlideFields } from "./edits"
 import type { CustomSlide } from "./deck"
 import type { Edit, Override } from "./overrides"
@@ -137,6 +138,7 @@ export function useReview(available: boolean, paused = false) {
   const load = useCallback(async () => {
     void refreshOverrides()
     void refreshSlides()
+    void refreshCanvas()
     try {
       const data = await call("/comments")
       const list: ReviewComment[] = data.comments ?? []

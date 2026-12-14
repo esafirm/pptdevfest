@@ -20,6 +20,8 @@ import { IncomingToast, ReviewLayer, ReviewPanel } from "./Review"
 import type { Draft } from "./Review"
 import { useOutputs } from "./outputs"
 import Presenter from "./Presenter"
+import { CanvasOverlay, CanvasPanel, leaveCanvas } from "./CanvasEditor"
+import { CANVAS_LOCAL } from "./canvas"
 import { useDeck } from "./sync"
 
 const isPresenter =
@@ -28,7 +30,8 @@ const isPresenter =
 
 /** Opened as a claude.ai Artifact (review copy): no pop-up presenter window there. */
 const inArtifact =
-  typeof window !== "undefined" && typeof window.claude?.use === "function"
+  (typeof window !== "undefined" && typeof window.claude?.use === "function") ||
+  import.meta.env.VITE_CANVAS_LOCAL === "1"
 
 export default function App() {
   return isPresenter ? <Presenter /> : <Deck />
@@ -78,6 +81,7 @@ function Deck() {
   const index = Math.min(deck.index, slides.length - 1)
   const [editor, setEditor] = useState<EditorMode | null>(null)
   const [fullscreen, setFullscreen] = useState(false)
+  const [canvasEditing, setCanvasEditing] = useState(false)
   const [idle, setIdle] = useState(false)
   const [panel, setPanel] = useState<"overview" | "notes" | "help" | "timing" | null>(null)
   const { images, uploaded, save } = useOutputs()
@@ -94,6 +98,15 @@ function Deck() {
   const [activeThread, setActiveThread] = useState<string | null>(null)
   const [showResolved, setShowResolved] = useState(false)
   const reviewing = review.open && !fullscreen
+  // Edit canvas (Canva-style editing on top of the slide): saved for everyone, or in this browser in the preview.
+  const canCanvas = !fullscreen && (review.available || CANVAS_LOCAL)
+  const exitCanvas = useCallback(() => {
+    leaveCanvas()
+    setCanvasEditing(false)
+  }, [])
+  useEffect(() => {
+    if (canvasEditing && (!canCanvas || editor)) exitCanvas()
+  }, [canvasEditing, canCanvas, editor, exitCanvas])
   const commentsRef = useRef(review.comments)
   commentsRef.current = review.comments
   // Changing slides closes the composer, and the open thread unless it lives on
@@ -256,7 +269,7 @@ function Deck() {
       if (
         event.key === "ArrowLeft" ||
         event.key === "PageUp" ||
-        event.key === "Backspace"
+        (event.key === "Backspace" && !canvasEditing)
       ) {
         event.preventDefault()
         previous()
@@ -295,12 +308,18 @@ function Deck() {
       }
       if (event.key.toLowerCase() === "c" && review.available && !document.fullscreenElement) {
         event.preventDefault()
+        if (canvasEditing) exitCanvas()
         review.setOpen(!review.open)
+      }
+      if (event.key.toLowerCase() === "e" && canCanvas) {
+        event.preventDefault()
+        if (canvasEditing) exitCanvas()
+        else setCanvasEditing(true)
       }
     }
     window.addEventListener("keydown", handle)
     return () => window.removeEventListener("keydown", handle)
-  }, [next, previous, panel, editor, toggleFullscreen, openPresenter, review])
+  }, [next, previous, panel, editor, toggleFullscreen, openPresenter, review, canCanvas, canvasEditing, exitCanvas])
   useEffect(() => {
     if (!panel) return
     const previousFocus = triggerRef.current
@@ -381,6 +400,22 @@ function Deck() {
             </span>
           </button>
           <div className="flex items-center gap-2">
+            {canCanvas && (
+              <button
+                onClick={() => (canvasEditing ? exitCanvas() : setCanvasEditing(true))}
+                aria-pressed={canvasEditing}
+                title="Edit canvas (E): move, resize and restyle anything on the slide, add text, image placeholders and shapes"
+                className={`flex items-center gap-2 rounded-md border px-3 py-2 text-xs transition-colors ${
+                  canvasEditing
+                    ? "border-[#0D99FF] bg-[#0D99FF]/15 text-white"
+                    : "border-white/15 text-[#D8D8D8] hover:border-white/40 hover:text-white"
+                }`}
+              >
+                <Icon name="edit" className="size-3.5" />
+                Edit canvas
+                <kbd className="ml-1 hidden rounded border border-white/15 px-1 font-sans text-[10px] text-[#9A9A9A] sm:inline">E</kbd>
+              </button>
+            )}
             {shell.ready && (
               <button
                 onClick={shell.composeHere}
@@ -455,7 +490,8 @@ function Deck() {
           }`}
         >
           <SlideFrame index={index} images={images} />
-          {reviewing && (
+          {canvasEditing && <CanvasOverlay slide={slide} stage={slideRef} onExit={exitCanvas} onError={setError} />}
+          {reviewing && !canvasEditing && (
             <ReviewLayer
               review={review}
               slide={slide.id}
@@ -466,7 +502,7 @@ function Deck() {
               showResolved={showResolved}
             />
           )}
-          {shell.commenting && (
+          {shell.commenting && !canvasEditing && (
             <button
               aria-label={`Pin a comment on slide ${index + 1}`}
               onClick={(event) => shell.composeAt(event.clientX, event.clientY)}
@@ -535,7 +571,8 @@ function Deck() {
             </div>
           )}
         </div>
-        {reviewing && (
+        {canvasEditing && <CanvasPanel slide={slide} stage={slideRef} onExit={exitCanvas} />}
+        {reviewing && !canvasEditing && (
           <ReviewPanel
             review={review}
             index={index}

@@ -40,6 +40,20 @@ Pilih salah satu:
 - **Upload di browser** (slide 14, sebelum fullscreen). Tersimpan di browser itu (IndexedDB), tetap ada setelah reload, dan ikut tampil di presenter view. Lakukan di laptop & browser yang dipakai presentasi.
 - **Ikut di build:** taruh `ryo.png` dan `esa.png` (atau .jpg/.webp) di `src/imports/outputs/`, lalu `pnpm build`. Ini paling aman untuk panggung.
 
+## Edit canvas (ala Canva / Figma)
+
+Tombol **Edit canvas** di header (atau tekan **E**) membuka editor di atas slide yang sedang dibuka, untuk **semua slide**:
+
+- **Klik** elemen apa pun (judul, mock Figma/terminal, tombol, foto) untuk memilihnya; **drag** untuk memindahkan, dengan smart guide merah ke tepi/tengah slide dan elemen tambahan (tahan ⌘/Ctrl untuk tanpa snap, ⇧ untuk lurus). Handle sudut = scale (elemen slide) atau resize (elemen tambahan; gambar tetap proporsional), handle bulat di bawah = rotate (⇧ = kelipatan 15°). Panah = geser 0,1 (⇧ = 1). **⇧Enter** / *Select group* memilih grup di sekitarnya, *Select inside* masuk ke dalamnya.
+- **Double-click** teks untuk mengetik langsung di canvas (⌘Enter / Esc selesai).
+- **Tambah:** Text (**T**), Image placeholder, Shape (**R** kotak, **O** elips). Placeholder diisi dengan drop foto ke slide, paste (⌘V), atau *Upload image*; foto juga bisa menggantikan gambar yang ada di slide.
+- **Font:** pilih font deck (Funnel Sans, Inter, Geist Mono), Google Fonts (daftar + ketik nama font apa pun), atau **upload file font** (.woff2/.woff/.ttf/.otf, maks 1,4 MB; atau drop file font ke slide). Font yang ditambahkan tersimpan untuk semua orang.
+- Panel kanan: posisi/ukuran dalam px slide 1920×1080, rotate, opacity, ukuran/weight/warna/rata teks, fill/radius, urutan layer, duplicate (⌘D), hapus. **Delete** pada elemen slide = sembunyikan (bisa dimunculkan lagi lewat *Show hidden*). ⌘Z / ⇧⌘Z undo/redo.
+- **Tampilan lama aman:** slide tetap dirender dari `deck.tsx`; edit disimpan sebagai lapisan terpisah per slide (perubahan elemen slide + elemen tambahan), jadi slide tanpa edit tampil persis seperti sebelumnya (dicek pixel per pixel, 28 slide), dan **Reset slide to original** / *Original* per elemen mengembalikannya.
+- Tersimpan untuk semua (D1 `canvas`, `canvas_images`, `canvas_fonts`), langsung muncul di deck lain lewat bridge, di presenter view, thumbnail, dan estimasi waktu. Build preview tanpa server: `VITE_CANVAS_LOCAL=1` atau `?canvas=local` (tersimpan di browser saja).
+- Elemen slide dikenali dari posisinya di DOM slide + nama tag. Kalau `deck.tsx` untuk slide itu diubah, edit lama bisa tidak cocok lagi (dilewati, bukan salah tempat): minta Claude "bake canvas" dulu sebelum mengubah source slide itu.
+- Kode: `src/app/canvas.ts` (model, simpan, terapkan ke DOM), `src/app/CanvasLayers.tsx`, `src/app/CanvasEditor.tsx`; API `/canvas`, `/canvas/:slide`, `/canvas/images`, `/canvas/fonts`.
+
 ## Review bareng (komentar per slide)
 
 Ada dua tempat komentar, dari source yang sama:

@@ -13,6 +13,7 @@ import { NotesBlock } from "./Editing"
 import { SLOT, SlideMeter, projectedFinish, useTalkPlan } from "./Timing"
 import { clock as short } from "./timing"
 import { refreshSlides } from "./edits"
+import { refreshCanvas } from "./canvas"
 import { useOutputs } from "./outputs"
 import { useDeck } from "./sync"
 import { refreshOverrides } from "./overrides"
@@ -113,6 +114,7 @@ export default function Presenter() {
     const refresh = () => {
       void refreshOverrides()
       void refreshSlides()
+      void refreshCanvas()
     }
     refresh()
     const timer = window.setInterval(refresh, 20_000)

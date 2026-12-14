@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react"
 import { SlideFrame, TALK_MINUTES, slides, speakerColor, useDeckVersion } from "./deck"
 import type { Slide, Speaker } from "./deck"
 import { noteFor, useOverrideState } from "./overrides"
+import { useCanvasVersion } from "./canvas"
 import {
   PACES,
   PER_IMAGE,
@@ -27,8 +28,10 @@ export const SLOT = TALK_MINUTES * 60
 export function SlideMeter({ images }: { images: (string | null)[] }) {
   const version = useDeckVersion()
   const overrides = useOverrideState()
+  const canvas = useCanvasVersion()
   const key = [
     version,
+    canvas,
     overrides.overrides.map((item) => `${item.id}:${item.to_text.length}`).join(","),
     images.map((image) => (image ? 1 : 0)).join(""),
   ].join("|")
