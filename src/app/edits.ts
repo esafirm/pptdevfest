@@ -1,5 +1,5 @@
 import { REVIEW_API, apiCall, clientId, nameHeader, readLocal, reviewerName, writeLocal } from "./api"
-import { setCustomSlides, slideImageUrl } from "./deck"
+import { setBundledImages, setCustomSlides, slideImageUrl } from "./deck"
 import type { CustomSlide, Speaker } from "./deck"
 import { setOverrides } from "./overrides"
 import type { Override } from "./overrides"
@@ -49,6 +49,20 @@ channel?.addEventListener("message", (event) => {
 
 // Before the first render: show the slides this browser already knows.
 applySlides(readCache(), false)
+
+// The artifact preview cannot reach the API, so it carries a snapshot of the live deck's
+// added slides, their photos and the live text fixes (src/app/preview-snapshot.json, not in
+// the repo). Only the preview build loads it; the real deck never includes it.
+if (import.meta.env.VITE_CANVAS_LOCAL === "1") {
+  type Snapshot = { slides: CustomSlide[]; overrides: Override[]; images: Record<string, string> }
+  const found = import.meta.glob<{ default: Snapshot }>("./preview-snapshot.json")
+  const load = Object.values(found)[0]
+  void load?.().then(({ default: snapshot }) => {
+    setBundledImages(snapshot.images)
+    applySlides(snapshot.slides, false)
+    setOverrides(snapshot.overrides, false)
+  })
+}
 
 let inFlight: Promise<void> | null = null
 export function refreshSlides() {

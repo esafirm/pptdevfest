@@ -9,11 +9,13 @@ import {
   C,
   Canvas,
   Caret,
-  CodeLines,
   Cursor,
-  Editor,
   Frame,
   Measure,
+  NV,
+  NvPrompt,
+  Nvim,
+  NvimBuffer,
   Prompt,
   Selected,
   Terminal,
@@ -38,6 +40,8 @@ export type Slide = {
   note: string
   /** Set on slides added from the deck ("Add slide"), stored in the API. */
   custom?: CustomSlide
+  /** A build step of the slide before it: same picture underneath, so no slide transition, only its own animation. */
+  build?: boolean
 }
 
 /** A slide added from the deck: one of two templates, saved in the API for everyone. */
@@ -78,12 +82,36 @@ const baseSlides: Slide[] = [
     note: "Ryo + Esa. The same title lives in two tools: a frame in Ryo's design file and a component in Esa's editor. That is the whole talk in one picture. Why \"vibe\": it comes from vibe coding, Andrej Karpathy's name (Feb 2025) for building by describing what you want, letting AI write it, and judging what comes back. We tried that on the whole product, design and code, not just the code. Hence vibe PRODUCT engineering. Set the tone: this is an experiment, not a prediction.",
   },
   {
+    id: "hi-ryo",
+    title: "Hi, I'm Ryo.",
+    kind: "canvas",
+    speaker: "Ryo",
+    chapter: "Opening",
+    note: "Ryo introduces himself in under 30 seconds: day job (UI/UX designer at ND Studio Asia) and the two things he co-founded (Riung Connect, Find ur Spark). Then hand over to Esa.",
+  },
+  {
+    id: "hi-esa",
+    title: "Hi, I'm Esa.",
+    kind: "canvas",
+    speaker: "Esa",
+    chapter: "Opening",
+    note: "Esa introduces himself in under 30 seconds: role, where he works, what he builds. Esa: Founder of Menolak Ngantor, Staff Software Engineer at BandLab.",
+  },
+  {
     id: "two-people",
     title: "Two people. Two jobs.",
     kind: "split",
     speaker: "Ryo + Esa",
     chapter: "Opening",
     note: "Introduce yourselves. Left is where Ryo lives, right is where Esa lives. Let the two tools do the talking: 2px redlines on one side, 'it's a feature' on the other. Both worlds are competent; neither is the punchline.",
+  },
+  {
+    id: "since-october",
+    title: "We’ve been preparing this since October.",
+    kind: "canvas",
+    speaker: "Ryo + Esa",
+    chapter: "Opening",
+    note: "Quick anecdote right after the intros: we've actually been preparing this talk since October. Tell the real story in a sentence or two (how it started, how many rounds it took). Then the turn: but it turns out AI moves that fast. Say what changed while we were preparing (tools, models, what we had to redo). Under 30 seconds, then on to 'Then AI happened.'",
   },
   {
     id: "then-ai",
@@ -115,7 +143,7 @@ const baseSlides: Slide[] = [
     kind: "canvas",
     speaker: "Ryo",
     chapter: "Designer POV",
-    note: "Handing over a prototype was always designer work. What changed: with the Build button a designer can ship the product itself, generate code, connect APIs, add real logic, and turn into a product builder, more than a designer. But not with automatic system knowledge.",
+    note: "Handing over a prototype was always designer work. 'Run' used to mean playing the Figma prototype; now Run gives you the real thing. A designer can ship the product itself, generate code, connect APIs, add real logic, and turn into a product builder, more than a designer. But not with automatic system knowledge.",
   },
   {
     id: "mcp",
@@ -155,7 +183,7 @@ const baseSlides: Slide[] = [
     kind: "editor",
     speaker: "Esa",
     chapter: "Engineer POV",
-    note: "I have something. Designer, please tell me why this is terrible. The result is surprisingly decent, but evaluating it is another skill.",
+    note: "I have something. Designer, please tell me why this is terrible. Mirror of Ryo's 'Working code' slide: his console was red, Esa's build is green and the tests pass. Honestly it looks fine to me: clean, nothing obviously wrong. That's the point: the result is decent, but evaluating it is another skill. (For Ryo, if you want to call it out: the title 'Budget berdua' sits a few px right of the cards' edge, the Transport row has more padding than the others, three different greys for secondary text, four different corner radii, the button label isn't vertically centred, the 'Belanja rumah' amount is bolder than the rest, the currency is written two ways (Rp1.850.000 vs Rp 640.000), the '12 hari lagi' line fails contrast, the Tabungan tab icon is bigger than the others, and Esa's avatar is slightly oval.)",
   },
   {
     id: "the-problem",
@@ -171,7 +199,15 @@ const baseSlides: Slide[] = [
     kind: "split",
     speaker: "Ryo + Esa",
     chapter: "The experiment",
-    note: "The brief: a tiny product tracker, ideas, in progress, shipped. Simple on purpose, so the difference is the people, not the app. Same starting point for both: an empty frame and an empty file. No finished design, no implementation.",
+    note: "The brief: a money app for couples, one shared balance and one shared savings goal. Simple on purpose, so the difference is the people, not the app. Same starting point for both: an empty frame and an empty file. No finished design, no implementation.",
+  },
+  {
+    id: "references",
+    title: "We start from a prompt.",
+    kind: "canvas",
+    speaker: "Ryo + Esa",
+    chapter: "The experiment",
+    note: "Ryo + Esa. Both of us now start from a prompt, not a blank frame or an empty file. It gets better with references: drop in screens, palettes and flows you like instead of describing them in words. Show, don't just describe. Austin Kleon, Steal Like an Artist (2012): 'All creative work builds on what came before. Nothing is completely original.' His point: stealing like an artist means study, credit, remix and transform, not copy. Same with AI: references in, your own judgment on what to keep.",
   },
   {
     id: "outputs",
@@ -198,6 +234,15 @@ const baseSlides: Slide[] = [
     note: "Capability is not expertise. Capability: I can make it. Expertise: I know whether it's right. Execution is getting cheaper: producing screens, code and copy now takes minutes and almost no money, because AI does most of the typing. Judgment is not: deciding what to build, which option is right, what to cut, whether it's safe or feels right still costs years of experience, and AI can't hand that to you. The cheaper execution gets, the more the judgment is what people pay for.",
   },
   {
+    id: "at-least-for-now",
+    title: "At least for now.",
+    kind: "canvas",
+    speaker: "Esa",
+    chapter: "The overlap",
+    build: true,
+    note: "Build step on Capability ≠ Expertise: talk through that slide first, then press next and Esa's note pops in on top of it. Esa adds the caveat, with a grin: in current conditions, at least for now. Models keep getting better at the judgment-shaped parts too, and nobody knows where this line sits a year from now. Say it, let the laugh land, move on.",
+  },
+  {
     id: "expertise-matter",
     title: "Does expertise even matter?",
     kind: "canvas",
@@ -211,7 +256,7 @@ const baseSlides: Slide[] = [
     kind: "editor",
     speaker: "Ryo + Esa",
     chapter: "The debate",
-    note: "Esa critiques Ryo's app, only if the demo really shows it (jank, slow loading, a wasteful render). The code is illustrative: votes are counted again for every café on every render. Esa: 'Ada dropped frames, performance issue.' Ryo: 'Tapi user bisa voting, kan? Emang mereka notice?' Swap in the real trace from Ryo's demo if you have one; don't claim measured numbers otherwise.",
+    note: "Esa critiques Ryo's money app, only if the demo really shows it. The code is illustrative: the home screen (Beranda) waits for the couple's whole transaction history before it shows anything, so the first screen can take more than a second. Esa's lines: E: 'Ini TTID-nya slow, bisa lebih dari 1s!' R: 'Apaan TTID?' E: 'Time to initial display, itu loh loading awalan.' R: 'Emang user bilang 1 detik itu lambat????' If you measure Ryo's demo, use the real number; don't claim measured numbers otherwise.",
   },
   {
     id: "slop-critique",
@@ -219,7 +264,7 @@ const baseSlides: Slide[] = [
     kind: "canvas",
     speaker: "Ryo + Esa",
     chapter: "The debate",
-    note: "Ryo critiques Esa's design, only if the output really looks like it: generic cards, gradients, emoji icons, two primary buttons, an AI-template look. Ryo: 'Ini desainnya AI banget, nggak punya identity.' Esa: 'Tapi orang paham cara pakainya, kan? Emang mereka peduli?' Same move as the last slide, other direction.",
+    note: "Ryo critiques Esa's money app, only if you both agree it really reads that way: the gradient balance card, four pastel action tiles, a ring chart and pills everywhere, the generic fintech-template look. Ryo: 'Ini desainnya AI banget, nggak punya identity.' Esa: 'Tapi orang paham cara pakainya, kan? Emang mereka peduli?' Same move as the last slide, other direction.",
   },
   {
     id: "user-or-ego",
@@ -316,13 +361,22 @@ function computeChapters() {
 computeChapters()
 
 /**
+ * Added slides that were moved into this file (added slide → its slide here). The added copy is
+ * hidden; anything added after it follows the slide here instead.
+ */
+const BAKED: Record<string, string> = { "new-cd2c4907": "hi-ryo", "new-ca84cb34": "hi-esa" }
+
+/**
  * Each added slide goes right after the slide it was added after (oldest first, so a
  * slide added later sits closer to its anchor), in that slide's chapter. One whose
  * anchor is gone goes at the end.
  */
 function mergeSlides(added: CustomSlide[]) {
   const list = [...baseSlides]
-  const pending = [...added].sort((a, b) => a.created_at.localeCompare(b.created_at))
+  const pending = added
+    .filter((item) => !BAKED[item.id])
+    .map((item) => (BAKED[item.after_id] ? { ...item, after_id: BAKED[item.after_id] } : item))
+    .sort((a, b) => a.created_at.localeCompare(b.created_at))
   let progress = true
   while (pending.length && progress) {
     progress = false
@@ -537,86 +591,208 @@ function Across({
   )
 }
 
-function DesignerMock() {
+/**
+ * Ryo + AI's real output (the couples' money app), redrawn in code: a phone-width column, so it
+ * reads as the mobile web app in a desktop browser window.
+ */
+function RyoAppMock() {
   return (
-    <div className="flex h-full flex-col bg-[#FBFAF8] font-sans text-[#141414]">
-      <div className="flex h-[2.2cqw] items-center justify-between border-b border-[#ECEAE5] px-[1.2cqw] text-[0.62cqw] text-[#8A8A8A]">
-        <span className="font-display text-[0.85cqw] font-semibold text-[#141414]">Little things</span>
-        <span>Overview · Projects · Activity</span>
-      </div>
-      <div className="flex-1 p-[1.6cqw]">
-        <p className="text-[0.6cqw] text-[#8A8A8A]">Your workspace</p>
-        <p className="mt-[0.3cqw] font-display text-[1.9cqw] font-semibold tracking-[-0.03em]">
-          Make room for good work.
-        </p>
-        <div className="mt-[1.2cqw] grid grid-cols-3 gap-[0.7cqw]">
-          {[
-            ["Ideas", "08"],
-            ["In progress", "03"],
-            ["Shipped", "12"],
-          ].map(([label, value]) => (
-            <div key={label} className="rounded-[0.4cqw] bg-white p-[0.9cqw] shadow-[0_0_0_0.05cqw_#ECEAE5]">
-              <p className="text-[0.6cqw] text-[#8A8A8A]">{label}</p>
-              <p className="mt-[0.3cqw] font-display text-[1.8cqw] font-semibold">{value}</p>
-            </div>
-          ))}
-        </div>
-        <div className="mt-[1.2cqw] flex items-center justify-between border-t border-[#ECEAE5] pt-[0.9cqw]">
-          <span className="text-[0.75cqw]">Your next good idea</span>
-          <span className="rounded-full bg-[#141414] px-[0.9cqw] py-[0.4cqw] text-[0.62cqw] text-white">
-            Let’s build it
+    <div className="h-full bg-[#F6F5F1] font-sans text-[#141414]">
+      <div className="mx-auto flex h-full w-full max-w-[24cqw] flex-col px-[1.4cqw] py-[1.1cqw]">
+        <div className="flex items-start justify-between">
+          <div>
+            <p className="text-[0.6cqw] text-[#8A8A8A]">Senin, 14 Desember</p>
+            <p className="text-[0.95cqw] font-semibold tracking-[-0.01em]">Pagi, Ryo &amp; Listi 👋</p>
+          </div>
+          <span className="flex">
+            <span className="flex size-[1.5cqw] items-center justify-center rounded-full bg-[#141414] text-[0.6cqw] font-semibold text-white">R</span>
+            <span className="-ml-[0.4cqw] flex size-[1.5cqw] items-center justify-center rounded-full border-[0.12cqw] border-[#F6F5F1] bg-[#1F6B4F] text-[0.6cqw] font-semibold text-white">
+              L
+            </span>
           </span>
+        </div>
+        <div className="flex flex-1 flex-col items-center justify-center">
+          <p className="text-[0.66cqw] text-[#7A7A7A]">Total uang berdua</p>
+          <p className="mt-[0.25cqw] flex items-start gap-[0.3cqw] font-semibold leading-none tracking-[-0.03em]">
+            <span className="text-[0.9cqw] text-[#8A8A8A]">Rp</span>
+            <span className="text-[2.6cqw]">48.750.000</span>
+          </p>
+          <span className="mt-[0.55cqw] rounded-full bg-[#DDEFE6] px-[0.6cqw] py-[0.15cqw] text-[0.58cqw] font-medium text-[#1F6B4F]">
+            ↑ Rp 3.250.000 bulan ini
+          </span>
+        </div>
+        <div className="rounded-[0.7cqw] bg-white px-[0.9cqw] py-[0.6cqw]">
+          <p className="text-[0.55cqw] text-[#8A8A8A]">🏝️ Tabungan jalan-jalan · Bali, Jun 2027</p>
+          <p className="text-[0.75cqw] font-semibold">Kurang Rp 6.400.000</p>
+          <div className="mt-[0.35cqw] h-[0.25cqw] rounded-full bg-[#ECEAE5]">
+            <div className="h-full w-[68%] rounded-full bg-[#1F6B4F]" />
+          </div>
         </div>
       </div>
     </div>
   )
 }
 
-function EngineerMock() {
-  // Esa + AI's output: it works and looks fine at a glance, but anyone who does
-  // design reads it as AI-generated (purple gradients, emoji icons, two primaries).
-  const stats: [string, string, string, string][] = [
-    ["💡", "Ideas", "08", "+12%"],
-    ["🚀", "In progress", "03", "+5%"],
-    ["✅", "Shipped", "12", "+23%"],
+/** Esa + AI's real output, redrawn in code. Only a fallback: the shipped screenshot is used when present. */
+function EsaAppMock() {
+  const actions: [string, string, string][] = [
+    ["↗", "Transfer", "#E9EDFF"],
+    ["▭", "Payment", "#FFF0E3"],
+    ["↙", "Income", "#E3F5EC"],
+    ["▦", "Others", "#FFFFFF"],
   ]
   return (
-    <div className="h-full overflow-hidden bg-[#F5F3FF] font-sans text-[#1E1B4B]">
-      <div className="flex items-center justify-between bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] px-[1.2cqw] py-[0.7cqw] text-white">
-        <strong className="text-[1cqw]">✨ ProductPulse</strong>
-        <span className="flex gap-[0.9cqw] text-[0.65cqw] opacity-90">
-          <span>Dashboard</span>
-          <span>Analytics</span>
-          <span>Settings</span>
+    <div className="h-full overflow-hidden bg-[#F4F6F4] px-[1cqw] py-[1.1cqw] font-sans text-[#10231B]">
+      <div className="flex items-center gap-[0.5cqw]">
+        <span className="flex">
+          <span className="size-[1.4cqw] rounded-full bg-[#4F63E8]" />
+          <span className="-ml-[0.4cqw] size-[1.4cqw] rounded-full bg-[#E8892F]" />
+        </span>
+        <span>
+          <span className="block text-[0.55cqw] text-[#5B6B63]">Good morning</span>
+          <span className="block text-[0.85cqw] font-semibold">Esa &amp; Sasksia</span>
         </span>
       </div>
-      <div className="p-[1.1cqw]">
-        <p className="bg-gradient-to-r from-[#7C3AED] to-[#DB2777] bg-clip-text text-[1.45cqw] font-bold leading-[1.2] text-transparent">
-          Welcome back, Esa! 👋
-        </p>
-        <p className="text-[0.7cqw] text-[#6B7280]">Here’s what’s happening with your products today.</p>
-        <div className="mt-[0.8cqw] grid grid-cols-3 gap-[0.7cqw]">
-          {stats.map(([icon, label, value, delta]) => (
-            <div key={label} className="rounded-[0.8cqw] bg-white p-[0.7cqw] shadow-[0_0.3cqw_1cqw_rgba(124,58,237,0.15)]">
-              <div className="flex items-center justify-between">
-                <span className="flex size-[1.6cqw] items-center justify-center rounded-[0.5cqw] bg-gradient-to-br from-[#EDE9FE] to-[#E0E7FF] text-[0.85cqw]">
-                  {icon}
+      <div className="mt-[0.8cqw] rounded-[0.9cqw] bg-gradient-to-br from-[#1E6B4A] to-[#0F3D2B] p-[0.9cqw] text-white">
+        <p className="text-[0.55cqw] opacity-80">Joint household balance</p>
+        <p className="text-[1.6cqw] font-bold leading-tight tracking-[-0.02em]">$14,820.50</p>
+        <span className="mt-[0.3cqw] inline-block rounded-full bg-white/15 px-[0.45cqw] text-[0.5cqw] text-[#9FF0C4]">↗ +$1,240 this month</span>
+        <div className="mt-[0.6cqw] flex h-[0.25cqw] gap-[0.15cqw]">
+          <span className="w-[54%] rounded-full bg-[#6C80F0]" />
+          <span className="flex-1 rounded-full bg-[#F2A54A]" />
+        </div>
+      </div>
+      <div className="mt-[0.7cqw] grid grid-cols-4 gap-[0.4cqw] text-center text-[0.5cqw]">
+        {actions.map(([icon, label, tone]) => (
+          <span key={label}>
+            <span className="mx-auto flex size-[2cqw] items-center justify-center rounded-[0.5cqw] text-[0.8cqw]" style={{ background: tone }}>
+              {icon}
+            </span>
+            <span className="mt-[0.2cqw] block">{label}</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** Small line icons for the phone mock. */
+const PHONE_ICONS: Record<string, string> = {
+  food: "M7 3v8m-2-8v4a2 2 0 0 0 4 0V3m6 0c-1.7 1-2.5 2.8-2.5 5s.8 3 2.5 3m0-8v18M7 11v10",
+  car: "M5 16h14M6.5 16l1.2-5.2A2 2 0 0 1 9.6 9.2h4.8a2 2 0 0 1 1.9 1.6L17.5 16M5 16v3m14-3v3M8 13.5h.01M16 13.5h.01",
+  home: "m4 11 8-6.5 8 6.5M6 9.5V20h12V9.5",
+  film: "M4 5h16v14H4zM8 5v14m8-14v14M4 9.5h4m8 0h4M4 14.5h4m8 0h4",
+  wallet: "M4 7.5h14a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zm0 0V6a2 2 0 0 1 2-2h10m-1 10h.01",
+  chart: "M5 20V10m5 10V4m5 16v-7m5 7v-4",
+  target: "M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16Zm0-4a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z",
+  user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0",
+}
+const PhoneIcon = ({ name, size, color, stroke = 1.8 }: { name: string; size: number; color: string; stroke?: number }) => (
+  <svg viewBox="0 0 24 24" style={{ width: cq(size), height: cq(size) }} fill="none" stroke={color} strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d={PHONE_ICONS[name]} />
+  </svg>
+)
+
+/**
+ * Esa's "I have something": a money app for two, drawn as a phone screenshot. A different design
+ * from both real outputs of the experiment. It looks fine at a glance; the flaws are the kind only
+ * a designer catches (listed in the slide's notes so Ryo can point at them).
+ */
+function BudgetPhone() {
+  const rows: { name: string; icon: string; tone: string; tint: string; spent: string; of: string; pct: number; pad: number; weight: number }[] = [
+    { name: "Makan & jajan", icon: "food", tone: "#EA580C", tint: "#FFEDD5", spent: "Rp1.850.000", of: "dari 2.000.000", pct: 92, pad: 0.7, weight: 600 },
+    { name: "Transport", icon: "car", tone: "#2563EB", tint: "#DBEAFE", spent: "Rp 640.000", of: "dari 1.000.000", pct: 64, pad: 0.88, weight: 600 },
+    { name: "Belanja rumah", icon: "home", tone: "#059669", tint: "#D1FAE5", spent: "Rp1.210.000", of: "dari 2.500.000", pct: 48, pad: 0.7, weight: 700 },
+    { name: "Hiburan", icon: "film", tone: "#7C3AED", tint: "#EDE9FE", spent: "Rp380.000", of: "dari 800.000", pct: 47, pad: 0.7, weight: 600 },
+  ]
+  const tabs: [string, string, number][] = [
+    ["wallet", "Beranda", 1.35],
+    ["chart", "Budget", 1.35],
+    ["target", "Tabungan", 1.5],
+    ["user", "Profil", 1.35],
+  ]
+  return (
+    <div className="relative flex h-full flex-col overflow-hidden bg-[#F6F7F9] font-sans text-[#111827]">
+      {/* status bar + dynamic island */}
+      <div className="relative flex h-[2.6cqw] shrink-0 items-center justify-between px-[1.6cqw] text-[0.78cqw] font-semibold">
+        <span>9:41</span>
+        <span className="absolute left-1/2 top-[0.55cqw] h-[1.45cqw] w-[5.4cqw] -translate-x-1/2 rounded-full bg-black" />
+        <span className="flex items-center gap-[0.3cqw]">
+          <span className="flex items-end gap-[0.08cqw]">
+            {[0.35, 0.5, 0.65, 0.8].map((h) => (
+              <span key={h} className="w-[0.16cqw] rounded-[0.04cqw] bg-[#111827]" style={{ height: cq(h) }} />
+            ))}
+          </span>
+          <span className="ml-[0.2cqw] h-[0.7cqw] w-[1.35cqw] rounded-[0.2cqw] border-[0.08cqw] border-[#111827] p-[0.08cqw]">
+            <span className="block h-full w-[78%] rounded-[0.1cqw] bg-[#111827]" />
+          </span>
+        </span>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col px-[1.3cqw] pt-[0.5cqw]">
+        <div className="flex items-center justify-between">
+          <span className="text-[0.74cqw] font-medium text-[#71717A]">Desember 2026 ▾</span>
+          <span className="flex">
+            <span className="flex h-[1.5cqw] w-[1.62cqw] items-center justify-center rounded-full bg-[#111827] text-[0.6cqw] font-semibold text-white">E</span>
+            <span className="-ml-[0.4cqw] flex h-[1.5cqw] w-[1.5cqw] items-center justify-center rounded-full border-[0.12cqw] border-[#F6F7F9] bg-[#F59E0B] text-[0.6cqw] font-semibold text-white">S</span>
+          </span>
+        </div>
+        <p className="mt-[0.3cqw] pl-[0.14cqw] text-[1.45cqw] font-semibold tracking-[-0.02em]">Budget berdua</p>
+
+        <div className="mt-[0.8cqw] rounded-[1cqw] border-[0.06cqw] border-[#E5E7EB] bg-white p-[1cqw]">
+          <p className="text-[0.7cqw] text-[#6B7280]">Sisa bulan ini</p>
+          <p className="mt-[0.1cqw] text-[2.05cqw] font-bold leading-[1.1] tracking-[-0.03em]">Rp 3.920.000</p>
+          <p className="mt-[0.15cqw] text-[0.64cqw] text-[#C4C4C8]">dari Rp 8.000.000 · 12 hari lagi</p>
+          <div className="mt-[0.7cqw] flex h-[0.5cqw] gap-[0.12cqw] overflow-hidden rounded-full">
+            {rows.map((row) => (
+              <span key={row.name} style={{ width: `${row.pct / 7}%`, background: row.tone }} />
+            ))}
+            <span className="flex-1 bg-[#E5E7EB]" />
+          </div>
+        </div>
+
+        <div className="mt-[1cqw] flex items-baseline justify-between">
+          <span className="text-[0.9cqw] font-semibold">Kategori</span>
+          <span className="text-[0.66cqw] font-medium text-[#2563EB]">Lihat semua</span>
+        </div>
+        <div className="mt-[0.45cqw] overflow-hidden rounded-[0.7cqw] bg-white">
+          {rows.map((row, at) => (
+            <div key={row.name} className={`flex items-center gap-[0.7cqw] px-[0.8cqw] ${at ? "border-t-[0.06cqw] border-[#F1F1F3]" : ""}`} style={{ paddingTop: cq(row.pad), paddingBottom: cq(row.pad) }}>
+              <span className="flex size-[1.9cqw] shrink-0 items-center justify-center rounded-[0.5cqw]" style={{ background: row.tint }}>
+                <PhoneIcon name={row.icon} size={1.05} color={row.tone} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-baseline justify-between">
+                  <span className="text-[0.8cqw] font-medium">{row.name}</span>
+                  <span className="text-[0.8cqw]" style={{ fontWeight: row.weight }}>
+                    {row.spent}
+                  </span>
                 </span>
-                <span className="rounded-full bg-[#DCFCE7] px-[0.4cqw] text-[0.55cqw] font-semibold text-[#15803D]">{delta}</span>
-              </div>
-              <p className="mt-[0.4cqw] text-[0.6cqw] text-[#6B7280]">{label}</p>
-              <p className="text-[1.45cqw] font-bold leading-[1.15]">{value}</p>
+                <span className="mt-[0.3cqw] flex items-center gap-[0.5cqw]">
+                  <span className="h-[0.26cqw] flex-1 overflow-hidden rounded-[0.08cqw] bg-[#EEF0F3]">
+                    <span className="block h-full" style={{ width: `${row.pct}%`, background: row.tone }} />
+                  </span>
+                  <span className="text-[0.58cqw] text-[#8B8B8B]">{row.of}</span>
+                </span>
+              </span>
             </div>
           ))}
         </div>
-        <div className="mt-[0.8cqw] flex gap-[0.5cqw]">
-          <span className="rounded-full bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] px-[0.9cqw] py-[0.4cqw] text-[0.65cqw] font-semibold text-white">
-            Get Started →
-          </span>
-          <span className="rounded-full bg-gradient-to-r from-[#DB2777] to-[#7C3AED] px-[0.9cqw] py-[0.4cqw] text-[0.65cqw] font-semibold text-white">
-            Unlock Insights ✨
-          </span>
+
+        <span className="mt-[0.9cqw] block rounded-[0.45cqw] bg-[#111827] pb-[0.95cqw] pt-[0.72cqw] text-center text-[0.8cqw] font-semibold text-white">
+          + Catat pengeluaran
+        </span>
+      </div>
+      {/* tab bar */}
+      <div className="shrink-0 border-t-[0.06cqw] border-[#E5E7EB] bg-white pb-[1cqw] pt-[0.55cqw]">
+        <div className="grid grid-cols-4">
+          {tabs.map(([icon, label, size], at) => (
+            <span key={label} className="flex flex-col items-center gap-[0.15cqw] text-[0.56cqw]" style={{ color: at === 1 ? "#111827" : "#9CA3AF" }}>
+              <PhoneIcon name={icon} size={size} color={at === 1 ? "#111827" : "#9CA3AF"} stroke={at === 1 ? 2 : 1.8} />
+              {label}
+            </span>
+          ))}
         </div>
+        <span className="mx-auto mt-[0.6cqw] block h-[0.25cqw] w-[6.4cqw] rounded-full bg-[#111827]" />
       </div>
     </div>
   )
@@ -632,8 +808,6 @@ function Bubble({ x, y, children }: { x: number; y: number; children: ReactNode 
     </div>
   )
 }
-
-const editorStatus = (right: string) => ({ left: "main", right })
 
 /** A FigJam-style poll card for a show of hands (no votes counted on screen). */
 function Poll({ question, options }: { question: string; options: string[] }) {
@@ -659,18 +833,21 @@ function ReviewNote({
   color,
   dark = false,
   reply = false,
+  compact = false,
   children,
 }: {
   name: string
   color: string
   dark?: boolean
   reply?: boolean
+  /** Tighter, for a longer thread. */
+  compact?: boolean
   children: ReactNode
 }) {
   return (
     <div
-      className={`rounded-[0.6cqw] border-[0.08cqw] p-[1cqw] font-sans ${reply ? "ml-[2.4cqw]" : ""} ${
-        dark ? "border-white/10 bg-[#252526] text-[#E6E6E6]" : "border-[#E2E2E2] bg-white text-[#141414] shadow-[0_0.15cqw_0.8cqw_rgba(0,0,0,0.08)]"
+      className={`rounded-[0.6cqw] border-[0.08cqw] font-sans ${compact ? "px-[1cqw] py-[0.75cqw]" : "p-[1cqw]"} ${reply ? "ml-[2.4cqw]" : ""} ${
+        dark ? "border-[#3B4261] bg-[#1F2335] text-[#C0CAF5]" : "border-[#E2E2E2] bg-white text-[#141414] shadow-[0_0.15cqw_0.8cqw_rgba(0,0,0,0.08)]"
       }`}
     >
       <p className="flex items-center gap-[0.6cqw] text-[0.9cqw]">
@@ -678,9 +855,9 @@ function ReviewNote({
           {name[0]}
         </span>
         <span className="font-semibold">{name}</span>
-        <span className={dark ? "text-[#8A8A8A]" : "text-[#9A9A9A]"}>{reply ? "replied" : "commented"}</span>
+        <span className={dark ? "text-[#565F89]" : "text-[#9A9A9A]"}>{reply ? "replied" : "commented"}</span>
       </p>
-      <p className="mt-[0.6cqw] text-[1.3cqw] leading-[1.35]">{children}</p>
+      <p className={`${compact ? "mt-[0.4cqw] text-[1.2cqw]" : "mt-[0.6cqw] text-[1.3cqw]"} leading-[1.35]`}>{children}</p>
     </div>
   )
 }
@@ -688,7 +865,7 @@ function ReviewNote({
 /** "Not every problem is worth solving": what users notice × how much it matters. */
 function Triage() {
   const quadrants: { title: string; hint: string; notes: string[]; tone: string; x: number; y: number }[] = [
-    { title: "Fix now", hint: "they notice · it matters", notes: ["Can’t find where to vote", "Result is wrong"], tone: "#FFD9D9", x: 50, y: 8.4 },
+    { title: "Fix now", hint: "they notice · it matters", notes: ["Can’t find how to add an expense", "Balance is wrong"], tone: "#FFD9D9", x: 50, y: 8.4 },
     { title: "Fix anyway", hint: "they don’t notice · it matters", notes: ["Slow on low-end phones", "Accessibility barriers", "Security & privacy"], tone: "#FFE9B8", x: 72, y: 8.4 },
     { title: "Fix when cheap", hint: "they notice · it barely matters", notes: ["Odd spacing", "Generic gradients"], tone: "#DCEBFF", x: 50, y: 25.4 },
     { title: "Leave it", hint: "they don’t notice · it barely matters", notes: ["2px redlines", "Micro-optimizations"], tone: "#E6F4EA", x: 72, y: 25.4 },
@@ -713,6 +890,115 @@ function Triage() {
         </div>
       ))}
     </>
+  )
+}
+
+/* ----------------------------------------------------------- intros */
+
+const LOGOS = import.meta.glob("/src/imports/logos/*.{svg,webp,png,jpg}", {
+  eager: true,
+  query: "?url",
+  import: "default",
+}) as Record<string, string>
+const PEOPLE = import.meta.glob("/src/imports/people/*.{jpg,jpeg,webp,png}", {
+  eager: true,
+  query: "?url",
+  import: "default",
+}) as Record<string, string>
+const REFS = import.meta.glob("/src/imports/refs/*.{jpg,jpeg,webp,png}", {
+  eager: true,
+  query: "?url",
+  import: "default",
+}) as Record<string, string>
+/** A file in src/imports/<folder>/ by name, whatever its extension. */
+const asset = (files: Record<string, string>, name: string) =>
+  Object.entries(files).find(([path]) => path.split("/").pop()?.split(".")[0] === name)?.[1]
+
+type Affiliation = {
+  org: string
+  /** File name in src/imports/logos/ (without extension). Without the file, the name is set in type. */
+  logo: string
+  /** Logo height in cqw. */
+  height?: number
+  /** The mark alone: the name is set next to it. */
+  mark?: boolean
+  role: string
+  activity?: string
+}
+
+const INTROS: Record<string, { name: string; kicker: string; photo: string; color: string; onWhite?: boolean; roles: Affiliation[] }> = {
+  "hi-ryo": {
+    name: "Ryo",
+    kicker: "Designer",
+    photo: "ryo",
+    color: C.ryo,
+    onWhite: true,
+    roles: [
+      { org: "ND Studio Asia", logo: "nd-studio", mark: true, height: 2.3, role: "UI/UX Designer" },
+      { org: "Riung Connect", logo: "riung-connect", height: 1.9, role: "Co-founder & Lead Creative", activity: "Ngariung for connecting people, Bandung" },
+      { org: "Find ur Spark", logo: "find-ur-spark", height: 4.2, role: "Co-founder", activity: "Fun activities community, Bandung" },
+    ],
+  },
+  "hi-esa": {
+    name: "Esa",
+    kicker: "Engineer",
+    photo: "esa",
+    color: C.esa,
+    roles: [
+      { org: "Menolak Ngantor", logo: "menolak-ngantor", height: 3.6, role: "Founder" },
+      { org: "BandLab", logo: "bandlab", height: 2, role: "Staff Software Engineer" },
+    ],
+  },
+}
+
+/** "Hi, I'm …": name, then each place with its logo and what the speaker does there, and a photo. */
+function Intro({ id }: { id: string }) {
+  const intro = INTROS[id]
+  const photo = asset(PEOPLE, intro.photo)
+  return (
+    <Canvas page="Opening" zoom={false}>
+      <Frame name={`Hi, I’m ${intro.name}.`} x={6} y={8} w={88} h={41}>
+        <At x={4} y={3.6} w={44}>
+          <Text size={1.5} className="text-[#6B6B6B]">
+            {intro.kicker}
+          </Text>
+          <Display size={6.4} className="mt-[0.4cqw] leading-[1]">
+            Hi, I’m {intro.name}.
+          </Display>
+        </At>
+        <At x={4} y={17.2} w={44}>
+          <div className="space-y-[1.5cqw] font-sans">
+            {intro.roles.map((item) => {
+              const file = asset(LOGOS, item.logo)
+              return (
+                <div key={item.org} className="flex items-center gap-[2cqw] border-t-[0.08cqw] border-[#E6E6E6] pt-[1.5cqw]">
+                  <span className="flex h-[3.8cqw] w-[13cqw] shrink-0 items-center gap-[0.7cqw]">
+                    {file && <img src={file} alt={item.mark ? "" : item.org} className="w-auto max-w-full object-contain object-left" style={{ height: cq(item.height ?? 2.4) }} />}
+                    {(!file || item.mark) && <span className="whitespace-nowrap text-[1.3cqw] font-semibold tracking-[-0.01em]">{item.org}</span>}
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-[1.45cqw] font-semibold leading-[1.25] tracking-[-0.01em]">{item.role}</span>
+                    {item.activity && <span className="mt-[0.15cqw] block text-[1.05cqw] leading-[1.35] text-[#7A7A7A]">{item.activity}</span>}
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+        </At>
+        <At right={3.6} y={3.6} w={33.8}>
+          <div className={`aspect-square overflow-hidden ${intro.onWhite ? "bg-[#EDEDED]" : "bg-[#E6E6E6]"}`}>
+            {photo && (
+              <img
+                src={photo}
+                alt={`Photo of ${intro.name}`}
+                className={`size-full object-cover ${intro.onWhite ? "mix-blend-multiply" : ""}`}
+              />
+            )}
+          </div>
+        </At>
+      </Frame>
+      <Cursor x={56.4} y={44.6} name={intro.name} color={intro.color} />
+    </Canvas>
   )
 }
 
@@ -757,10 +1043,12 @@ function SlideContent({
               </div>
             </div>
           </Frame>
-          <Window dark title="cover.tsx" x={55} y={28} w={39} h={17}>
+          <Window dark title="esa@macbook: ~/talk — nvim cover.tsx" x={55} y={28} w={39} h={17} style={{ background: NV.bg }}>
             <div className="pt-[1.1cqw]">
-              <CodeLines
+              <NvimBuffer
                 size={1.2}
+                current={2}
+                filler={false}
                 lines={[
                   "<Talk",
                   '  title="Vibe Product Engineering"',
@@ -792,10 +1080,14 @@ function SlideContent({
         </Canvas>
       )
 
+    case "hi-ryo":
+    case "hi-esa":
+      return <Intro id={slides[index].id} />
+
     case "two-people":
       return (
         <>
-          <Canvas page="Ryo · Designer" toolbar={false} zoom={false} style={{ right: "50%" }}>
+          <Canvas page="Ryo · Designer" zoom={false} style={{ right: "50%" }}>
             <Frame name="Ryo" x={4} y={8} w={42} h={40}>
               <div className="p-[3.2cqw]">
                 <Display size={5.4} className="leading-[0.98]">
@@ -818,25 +1110,25 @@ function SlideContent({
             </Frame>
             <Cursor x={14.2} y={29.4} name="Ryo" color={C.ryo} chat="Can we move this 2px?" />
           </Canvas>
-          <Editor
-            tabs={["esa.ts"]}
-            crumbs="talk/esa.ts"
-            activity={false}
-            status={editorStatus("Esa · Engineer")}
-            panel={
-              <Terminal
-                size={1.1}
-                lines={[
-                  <Prompt>npm run dev</Prompt>,
-                  <span style={{ color: ok }}>✓ works on my machine</span>,
-                ]}
-              />
+          <Nvim
+            title="esa@macbook: ~/talk — nvim esa.ts"
+            buffers={["esa.ts"]}
+            status={{ mode: "NORMAL", branch: "main", file: "esa.ts", right: ["Esa · Engineer", "typescript", "3:1"] }}
+            split={
+              <div className="font-mono text-[1.1cqw] leading-[1.6]">
+                <p>
+                  <NvPrompt>npm run dev</NvPrompt>
+                </p>
+                <p style={{ color: NV.green }}>✓ works on my machine</p>
+              </div>
             }
-            panelHeight={9}
+            splitStatus={{ mode: "TERMINAL", file: "term://~/talk//zsh", right: ["zsh", "2:1"] }}
+            splitHeight={6.4}
+            cmdline={<span style={{ color: NV.dim }}>"esa.ts" 7L, 132B written</span>}
             style={{ left: "50%" }}
           >
             <div className="pt-[2cqw]">
-              <CodeLines
+              <NvimBuffer
                 size={1.75}
                 current={3}
                 lines={[
@@ -850,8 +1142,47 @@ function SlideContent({
                 ]}
               />
             </div>
-          </Editor>
+          </Nvim>
         </>
+      )
+
+    case "since-october":
+      return (
+        <Canvas page="Opening" zoom={false}>
+          <Frame name="Fun fact" x={6} y={8} w={88} h={41}>
+            <At x={4} y={3.6} w={50}>
+              <p className="mb-[0.8cqw] font-sans text-[1.1cqw] text-[#0D99FF]">Fun fact</p>
+              <Display size={5.6} className="leading-[1.02]">
+                We’ve been preparing this since October.
+              </Display>
+            </At>
+            <At x={4} y={28.4} w={50}>
+              <div className="border-l-[0.3cqw] border-[#141414] pl-[1.6cqw]">
+                <Text size={2.4}>But it turns out AI moves that fast.</Text>
+              </div>
+            </At>
+            <At right={4} y={6.4} w={28}>
+              <div className="rounded-[0.8cqw] border-[0.08cqw] border-[#E2E2E2] bg-white p-[1.6cqw] font-sans shadow-[0_0.2cqw_1cqw_rgba(0,0,0,0.08)]">
+                <p className="text-[0.8cqw] uppercase tracking-[0.08em] text-[#8A8A8A]">This talk</p>
+                <div className="relative mt-[1.4cqw] pl-[2.2cqw]">
+                  <span className="absolute bottom-[2.3cqw] left-[0.52cqw] top-[0.95cqw] border-l-[0.16cqw] border-dashed border-[#C9C9C9]" />
+                  <div className="relative">
+                    <span className="absolute -left-[2.2cqw] top-[0.35cqw] size-[1.2cqw] rounded-full border-[0.2cqw] border-white bg-[#0D99FF] shadow-[0_0_0_0.08cqw_#0D99FF]" />
+                    <p className="text-[1.6cqw] font-semibold leading-[1.2]">October</p>
+                    <p className="text-[1cqw] text-[#6B6B6B]">We start preparing</p>
+                  </div>
+                  <div className="relative mt-[5.2cqw]">
+                    <span className="absolute -left-[2.2cqw] top-[0.35cqw] size-[1.2cqw] rounded-full bg-[#141414]" />
+                    <p className="text-[1.6cqw] font-semibold leading-[1.2]">Today</p>
+                    <p className="text-[1cqw] text-[#6B6B6B]">{EVENT}</p>
+                  </div>
+                </div>
+              </div>
+            </At>
+          </Frame>
+          <Cursor x={31.6} y={27.2} name="Ryo" color={C.ryo} />
+          <Cursor x={78} y={30.2} name="Esa" color={C.esa} />
+        </Canvas>
       )
 
     case "then-ai":
@@ -953,8 +1284,11 @@ function SlideContent({
             </At>
             <At x={4} y={9.6}>
               <div className="flex overflow-hidden rounded-[1cqw] bg-[#141414] font-display text-white">
-                <span className="px-[3cqw] py-[1cqw] text-[4.4cqw] font-semibold leading-none tracking-[-0.03em]">
-                  Build
+                <span className="flex items-center gap-[1.3cqw] px-[3cqw] py-[1cqw] text-[4.4cqw] font-semibold leading-none tracking-[-0.03em]">
+                  <svg viewBox="0 0 24 24" className="size-[2.9cqw]" fill="currentColor" aria-hidden="true">
+                    <path d="M7 4.6v14.8a1 1 0 0 0 1.53.85l11.6-7.4a1 1 0 0 0 0-1.7L8.53 3.75A1 1 0 0 0 7 4.6Z" />
+                  </svg>
+                  Run
                 </span>
                 <span className="flex w-[4.4cqw] items-center justify-center border-l border-white/15 bg-[#2A2A2A]">
                   <svg viewBox="0 0 24 24" className="size-[1.6cqw]" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -1044,7 +1378,7 @@ function SlideContent({
           <Window url="localhost:5173" x={47.5} y={8} w={46.5} h={41}>
             <div className="flex h-full flex-col">
               <div className="h-[42%] overflow-hidden">
-                <DesignerMock />
+                <RyoAppMock />
               </div>
               <Console />
             </div>
@@ -1055,21 +1389,28 @@ function SlideContent({
 
     case "hello-designer":
       return (
-        <Editor
-          tabs={["esa.ts", "README.md"]}
-          crumbs="talk/engineer-pov/esa.ts"
-          status={editorStatus("Esa · Engineer POV   Ln 2, Col 31   TypeScript")}
-          panel={
-            <Terminal
-              size={1.25}
-              lines={[<Prompt>npx tsx esa.ts</Prompt>, "Hello, designer."]}
-            />
+        <Nvim
+          title="esa@macbook: ~/talk — nvim esa.ts"
+          buffers={["esa.ts", "README.md"]}
+          status={{ mode: "NORMAL", branch: "main", file: "esa.ts", right: ["utf-8", "typescript", "2:1"] }}
+          split={
+            <div className="font-mono text-[1.25cqw] leading-[1.65]">
+              <p>
+                <NvPrompt>npx tsx esa.ts</NvPrompt>
+              </p>
+              <p>Hello, designer.</p>
+              <p>
+                <NvPrompt />
+              </p>
+            </div>
           }
-          panelHeight={9.5}
+          splitStatus={{ mode: "TERMINAL", file: "term://~/talk//zsh", right: ["zsh", "3:1"] }}
+          splitHeight={8.4}
+          cmdline={<span style={{ color: NV.dim }}>"esa.ts" 8L, 214B written</span>}
         >
-          <div className="pt-[2cqw]">
-            <CodeLines
-              size={2.15}
+          <div className="pt-[1.2cqw]">
+            <NvimBuffer
+              size={2.1}
               current={2}
               lines={[
                 "// Engineer POV — Esa",
@@ -1083,120 +1424,148 @@ function SlideContent({
               ]}
             />
           </div>
-        </Editor>
+        </Nvim>
       )
 
     case "access-to-design":
       return (
-        <Editor
-          tabs={["Dashboard.tsx"]}
-          crumbs="esa/src/Dashboard.tsx"
-          status={editorStatus("Esa · Engineer POV   agent")}
-          panel={
-            <Terminal
-              size={1.3}
+        <Nvim
+          title="esa@macbook: ~/esa — nvim"
+          buffers={["engineer-pov.md", "Dashboard.tsx"]}
+          status={{ mode: "NORMAL", branch: "main", file: "engineer-pov.md", right: ["markdown", "1:1"] }}
+          focus="split"
+          split={
+            <div className="font-mono text-[1.3cqw] leading-[1.65]">
+              <p><NvPrompt cwd="~/esa">agent "make me a dashboard UI"</NvPrompt></p>
+              <p style={{ color: NV.green }}>✓ Dashboard.tsx created</p>
+              <p><NvPrompt cwd="~/esa">agent "make it look like a designer made it"</NvPrompt></p>
+              <p style={{ color: NV.green }}>✓ added gradients</p>
+              <p><NvPrompt cwd="~/esa">agent "a good designer"</NvPrompt></p>
+              <p style={{ color: NV.green }}>✓ added more gradients ✨</p>
+              <p><NvPrompt cwd="~/esa">agent "clean. modern. minimal. but make it pop"</NvPrompt></p>
+              <p style={{ color: NV.green }}>✓ done. it pops, minimally 🎉</p>
+              <p style={{ color: NV.yellow }}>⚠ peer designer@"*" is still required</p>
+            </div>
+          }
+          splitStatus={{ mode: "TERMINAL", file: "term://~/esa//zsh", right: ["zsh", "9:1"] }}
+          splitHeight={26}
+          cmdline={<span className="font-semibold">-- TERMINAL --</span>}
+        >
+          <div className="pt-[1.2cqw]">
+            <NvimBuffer
+              size={1.5}
+              current={1}
               lines={[
-                <Prompt cwd="~/esa">agent "make me a dashboard UI"</Prompt>,
-                <span style={{ color: ok }}>✓ Dashboard.tsx created</span>,
-                <Prompt cwd="~/esa">agent "make it look like a designer made it"</Prompt>,
-                <span style={{ color: ok }}>✓ added gradients</span>,
-                <Prompt cwd="~/esa">agent "a good designer"</Prompt>,
-                <span style={{ color: ok }}>✓ added more gradients ✨</span>,
-                <Prompt cwd="~/esa">agent "clean. modern. minimal. but make it pop"</Prompt>,
-                <span style={{ color: ok }}>✓ done. it pops, minimally 🎉</span>,
-                <span style={{ color: warn }}>⚠ peer designer@"*" is still required</span>,
+                { text: "# Engineer POV", color: NV.blue, bold: true },
+                "",
+                { text: "AI gave me access to design.", color: NV.fg, bold: true, scale: 2.5 },
               ]}
             />
-          }
-          panelHeight={29}
-        >
-          <div className="px-[3.4cqw] pt-[2.2cqw] font-mono">
-            <p className="text-[1.3cqw] text-[#569CD6]"># Engineer POV</p>
-            <p className="mt-[0.9cqw] font-display text-[4.4cqw] font-semibold leading-[1.06] tracking-[-0.03em] text-white">
-              AI gave me access to design.
-            </p>
           </div>
-        </Editor>
+        </Nvim>
       )
 
     case "i-have-something":
+      // Mirrors Ryo's "Working code" slide: the statement on the left, the running app on the right.
+      // Ryo's console was red; Esa's build is green. What's wrong here only a designer sees.
       return (
         <>
-          <Editor
-            tabs={["Dashboard.tsx"]}
-            crumbs="esa/src/Dashboard.tsx"
-            status={editorStatus("Esa · Engineer POV   localhost:5173")}
+          <Nvim
+            title="esa@macbook: ~/berdua — nvim src/Home.tsx"
+            buffers={["Home.tsx", "engineer-pov.md"]}
+            status={{ mode: "NORMAL", branch: "main", file: "src/Home.tsx", right: ["utf-8", "typescriptreact", "2:1"] }}
+            cmdline=":!open -a Simulator"
           >
-            <div className="pt-[1.8cqw]">
-              <CodeLines
-                size={1.9}
-                current={1}
+            <div className="pt-[2cqw]">
+              <NvimBuffer
+                size={1.75}
+                current={2}
+                filler={false}
                 lines={[
-                  "// Now: “I have something.”",
-                  "// Designer, please tell me why this is terrible.",
+                  { text: "// Now:", color: "#8B93B8" },
+                  { text: "“I have something.”", color: NV.fg, bold: true, scale: 2.5 },
                   "",
-                  "export default function Dashboard() {",
-                  '  return <Layout buttons="blue" />',
-                  "}",
+                  { text: "Designer, please tell me", color: "#C0CAF5", scale: 1.35 },
+                  { text: "why this is terrible.", color: "#C0CAF5", scale: 1.35 },
                 ]}
               />
+              <div
+                className="ml-[6.3cqw] mt-[3.6cqw] w-[44cqw] rounded-[0.5cqw] border-[0.08cqw] px-[1.5cqw] py-[1.3cqw] font-mono text-[1.3cqw] leading-[1.75]"
+                style={{ background: NV.bar, borderColor: NV.gutter }}
+              >
+                <p>
+                  <NvPrompt cwd="~/berdua">npm run build</NvPrompt>
+                </p>
+                <p style={{ color: NV.green }}>✓ built in 1.4s · 0 errors · 0 warnings</p>
+                <p>
+                  <NvPrompt cwd="~/berdua">npm test</NvPrompt>
+                </p>
+                <p style={{ color: NV.green }}>✓ 48 passed</p>
+              </div>
             </div>
-          </Editor>
-          <Window url="localhost:5173" x={37} y={25} w={57} h={27.5}>
-            <EngineerMock />
-          </Window>
+          </Nvim>
+          <div
+            className="absolute rounded-[3.2cqw] bg-[#0A0A0B] p-[0.5cqw] shadow-[0_1cqw_2.6cqw_rgba(0,0,0,0.45),0_0_0_0.12cqw_#2A2B33]"
+            style={{ left: cq(68), top: cq(5.2), height: cq(46), width: cq(46 * 0.485) }}
+          >
+            <div className="h-full overflow-hidden rounded-[2.75cqw]">
+              <BudgetPhone />
+            </div>
+          </div>
         </>
       )
 
     case "the-problem":
       return (
-        <Editor
-          tabs={["the-problem.md"]}
-          crumbs="esa/notes/the-problem.md"
-          status={editorStatus("Esa · Engineer POV")}
+        <Nvim
+          title="esa@macbook: ~/esa — nvim notes/the-problem.md"
+          buffers={["the-problem.md", "Dashboard.tsx"]}
+          status={{ mode: "NORMAL", branch: "main", file: "notes/the-problem.md", right: ["markdown", "1:1"] }}
+          cmdline={<span style={{ color: NV.dim }}>"notes/the-problem.md" 6L, 128B</span>}
         >
-          <div className="px-[3.4cqw] pt-[3.2cqw] font-mono">
-            <p className="text-[1.6cqw] text-[#569CD6]"># The problem?</p>
-            <p className="mt-[3cqw] font-display text-[4.6cqw] font-semibold leading-[1.08] tracking-[-0.03em] text-white">
-              I can generate a design.
-            </p>
-            <p className="font-display text-[4.6cqw] font-semibold leading-[1.08] tracking-[-0.03em] text-[#8A8A8A]">
-              I can’t tell you if it’s good.
-            </p>
-            <p className="mt-[3.4cqw] text-[1.5cqw] text-[#6A9955]">// making it ≠ understanding it. Same wall as Ryo’s.</p>
+          <div className="pt-[1.6cqw]">
+            <NvimBuffer
+              size={1.6}
+              current={1}
+              lines={[
+                { text: "# The problem?", color: NV.blue, bold: true },
+                "",
+                { text: "I can generate a design.", color: NV.fg, bold: true, scale: 2.6 },
+                { text: "I can’t tell you if it’s good.", color: NV.dim, bold: true, scale: 2.6 },
+                "",
+                { text: "> making it ≠ understanding it. Same wall as Ryo’s.", color: NV.green, italic: true },
+              ]}
+            />
           </div>
-        </Editor>
+        </Nvim>
       )
 
     case "experiment":
       return (
         <>
-          <Canvas page="Experiment · Ryo" toolbar={false} zoom={false} style={{ right: "50%" }}>
-            <Frame name="Product tracker" x={4} y={8} w={42} h={22} selected size="1440 × 1024">
-              <div className="flex h-full items-center justify-center font-sans text-[1cqw] text-[#B5B5B5]">
+          <Canvas page="Experiment · Ryo" zoom={false} style={{ right: "50%" }}>
+            <Frame name="Money app for two · Home" x={19} y={6} w={12} h={24.6} selected size="393 × 852">
+              <div className="flex h-full items-center justify-center px-[1cqw] text-center font-sans text-[1cqw] text-[#B5B5B5]">
                 No finished design
               </div>
             </Frame>
           </Canvas>
-          <Editor
-            tabs={["untitled.tsx"]}
-            activity={false}
-            status={editorStatus("Esa   Ln 3, Col 1")}
+          <Nvim
+            title="esa@macbook: ~/berdua — nvim"
+            buffers={["[No Name]"]}
+            status={{ mode: "INSERT", branch: "main", file: "[No Name]", right: ["Esa", "3:1"] }}
+            cmdline={<span className="font-semibold">-- INSERT --</span>}
             style={{ left: "50%" }}
           >
             <div className="pt-[1.4cqw]">
-              <CodeLines
+              <NvimBuffer
                 size={1.5}
                 current={3}
-                lines={[
-                  { text: "// brief: a tiny product tracker", tone: "dim" },
-                  { text: "// ideas → in progress → shipped", tone: "dim" },
-                  { text: "", caret: true },
-                ]}
+                lines={["// brief: a money app for couples", "// one shared balance → one shared goal", ""]}
               />
             </div>
-          </Editor>
-          <Across y={34.4} size={6} sub="Same brief: a tiny product tracker. Same empty start.">
+          </Nvim>
+          <Across y={34.4} size={6} sub="Same brief: a money app for couples. Same empty start.">
             So we tried
             <br />
             something.
@@ -1204,52 +1573,140 @@ function SlideContent({
         </>
       )
 
-    case "outputs":
+    case "references": {
+      const cover = asset(REFS, "steal-like-an-artist")
+      const thumbs: [string, string[]][] = [
+        ["ref-home.png", ["#111827", "#E5E7EB", "#E5E7EB"]],
+        ["ref-budget.png", ["#2563EB", "#DBEAFE", "#E5E7EB"]],
+        ["palette.png", ["#EA580C", "#059669", "#7C3AED"]],
+      ]
+      return (
+        <Canvas page="The experiment" zoom={false}>
+          <Frame name="Prompt" x={6} y={8} w={54} h={41}>
+            <At x={4} y={3.4} w={46}>
+              <p className="font-sans text-[1.1cqw] text-[#0D99FF]">Now</p>
+              <Display size={4.8} className="mt-[0.5cqw] leading-[1.02]">
+                We start from
+                <br />a prompt.
+              </Display>
+              <div className="mt-[1.4cqw] border-l-[0.3cqw] border-[#141414] pl-[1.4cqw]">
+                <Text size={2.1}>It gets better with references.</Text>
+              </div>
+            </At>
+            <At x={4} y={21.4} w={46}>
+              <div className="rounded-[0.9cqw] border-[0.08cqw] border-[#DADADA] bg-white p-[1.2cqw] font-sans shadow-[0_0.3cqw_1.2cqw_rgba(0,0,0,0.06)]">
+                <div className="flex gap-[0.8cqw]">
+                  {thumbs.map(([name, colors]) => (
+                    <span key={name} className="w-[6.4cqw]">
+                      <span className="flex h-[4.4cqw] flex-col gap-[0.35cqw] rounded-[0.5cqw] border-[0.06cqw] border-[#E5E7EB] bg-[#F6F7F9] p-[0.6cqw]">
+                        <span className="h-[0.7cqw] w-[70%] rounded-[0.15cqw]" style={{ background: colors[0] }} />
+                        <span className="h-[0.45cqw] w-full rounded-[0.15cqw]" style={{ background: colors[1] }} />
+                        <span className="h-[0.45cqw] w-[85%] rounded-[0.15cqw]" style={{ background: colors[2] }} />
+                      </span>
+                      <span className="mt-[0.3cqw] block truncate text-[0.68cqw] text-[#6B6B6B]">{name}</span>
+                    </span>
+                  ))}
+                </div>
+                <p className="mt-[0.9cqw] text-[1.25cqw] leading-[1.4] text-[#141414]">
+                  Make a money app for couples: one shared balance, one shared goal. Use these as references.
+                </p>
+                <div className="mt-[0.9cqw] flex items-center justify-between">
+                  <span className="rounded-full border-[0.08cqw] border-[#DADADA] px-[0.8cqw] py-[0.3cqw] text-[0.8cqw] text-[#6B6B6B]">+ Add reference</span>
+                  <span className="flex size-[2.2cqw] items-center justify-center rounded-full bg-[#141414] text-white">
+                    <svg viewBox="0 0 24 24" className="size-[1.1cqw]" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M12 19V5m-6 6 6-6 6 6" />
+                    </svg>
+                  </span>
+                </div>
+              </div>
+            </At>
+          </Frame>
+          {cover && (
+            <img
+              src={cover}
+              alt="Cover of Steal Like an Artist by Austin Kleon"
+              className="absolute rotate-[-2deg] rounded-[0.3cqw] object-cover shadow-[0_0.8cqw_2cqw_rgba(0,0,0,0.28)]"
+              style={{ left: cq(67), top: cq(7.4), width: cq(19), height: cq(19 * (685 / 720)) }}
+            />
+          )}
+          <At x={64} y={28.6} w={30}>
+            <Quote size={1.6} by="Austin Kleon" source="Steal Like an Artist (2012)">
+              All creative work builds on what came before. Nothing is completely original.
+            </Quote>
+          </At>
+          <Cursor x={33.4} y={27.2} name="Ryo" color={C.ryo} chat="Show it. Don’t just describe it." />
+        </Canvas>
+      )
+    }
+
+    case "outputs": {
+      // Both real outputs, cut out of their backgrounds and shown at the same height, big enough
+      // to read the app itself. Ryo's tool on the left, Esa's on the right.
+      const phone = { top: cq(4.2), height: cq(47), width: cq(47 * 0.479) }
+      const shadow = "drop-shadow(0 0.8cqw 1.6cqw rgba(0,0,0,0.28))"
       return (
         <>
-          <Canvas page="Experiment · Ryo" toolbar={false} zoom={false} style={{ right: "50%" }}>
-            <Frame name="Ryo + AI — output" x={4} y={8} w={42} h={29}>
-              {images[0] ? (
-                <img
-                  src={images[0]}
-                  alt="Ryo's AI-assisted product output"
-                  className="h-full w-full object-cover object-left-top"
-                />
-              ) : (
-                <DesignerMock />
-              )}
-            </Frame>
-          </Canvas>
-          <Editor tabs={["esa-ai-output"]} activity={false} status={editorStatus("Esa + AI")} style={{ left: "50%" }}>
+          <Canvas page="Experiment · Ryo" zoom={false} style={{ right: "50%" }}>
             <span />
-          </Editor>
-          <Window url="localhost:5173" x={54} y={8} w={42} h={29}>
-            {images[1] ? (
-              <img
-                src={images[1]}
-                alt="Esa's AI-assisted product output"
-                className="h-full w-full object-cover object-left-top"
-              />
-            ) : (
-              <EngineerMock />
-            )}
-          </Window>
-          <Across y={42.2} size={3} sub="The experiment">
-            Same brief. Two real attempts.
-          </Across>
-          <At x={54} y={40.4} w={42}>
-            <Quote size={1.2} by="Andrej Karpathy" source="X, 2 Feb 2025 — the post that named “vibe coding”">
+          </Canvas>
+          <Nvim
+            title="esa@macbook: ~/berdua — nvim"
+            buffers={["esa-ai-output"]}
+            status={{ mode: "NORMAL", branch: "main", file: "esa-ai-output", right: ["Esa + AI"] }}
+            style={{ left: "50%" }}
+          >
+            <div className="pt-[1cqw]">
+              <NvimBuffer size={1.2} lines={[""]} />
+            </div>
+          </Nvim>
+          <At x={4} y={11} w={19}>
+            <Text size={1.5} className="text-[#6B6B6B]">
+              The experiment
+            </Text>
+            <Display size={3.6} className="mt-[0.8cqw] leading-[1.02] text-[#141414]">
+              Same brief. Two real attempts.
+            </Display>
+          </At>
+          {images[0] ? (
+            <img
+              src={images[0]}
+              alt="Ryo's AI-assisted product output"
+              className="absolute object-contain"
+              style={{ ...phone, left: cq(47.5 - 47 * 0.479), filter: shadow }}
+            />
+          ) : (
+            <div className="absolute overflow-hidden rounded-[2.4cqw] border-[0.8cqw] border-[#141414]" style={{ ...phone, left: cq(47.5 - 47 * 0.479) }}>
+              <RyoAppMock />
+            </div>
+          )}
+          {images[1] ? (
+            <img
+              src={images[1]}
+              alt="Esa's AI-assisted product output"
+              className="absolute object-contain"
+              style={{ ...phone, left: cq(52.5), filter: shadow }}
+            />
+          ) : (
+            <div className="absolute overflow-hidden rounded-[2.4cqw] border-[0.8cqw] border-[#141414]" style={{ ...phone, left: cq(52.5) }}>
+              <EsaAppMock />
+            </div>
+          )}
+          <Cursor x={21.4} y={45} name="Ryo + AI" color={C.ryo} />
+          <Cursor x={76.4} y={45} name="Esa + AI" color={C.esa} />
+          <At x={78} y={10.5} w={18.5}>
+            <Quote size={1.15} by="Andrej Karpathy" source="X, 2 Feb 2025 — the post that named “vibe coding”">
               There’s a new kind of coding I call ‘vibe coding’, where you fully give in to the vibes,
               embrace exponentials, and forget that the code even exists.
             </Quote>
           </At>
         </>
       )
+    }
 
     case "both-hit-a-wall":
       return (
         <>
-          <Canvas page="Experiment · Ryo" toolbar={false} zoom={false} style={{ right: "50%" }}>
+          <Canvas page="Experiment · Ryo" zoom={false} style={{ right: "50%" }}>
             <Frame name="Ryo + AI" x={4} y={8} w={42} h={27}>
               <div className="flex h-full flex-col justify-between p-[1.8cqw]">
                 <div className="rounded-[0.5cqw] bg-[#181818] p-[1.2cqw]">
@@ -1258,7 +1715,7 @@ function SlideContent({
                     lines={[
                       <Prompt cwd="~/ryo">npm run dev</Prompt>,
                       <span style={{ color: err }}>✕ connect ECONNREFUSED 127.0.0.1:5432</span>,
-                      <span style={{ color: err }}>✕ 401 Unauthorized /api/projects</span>,
+                      <span style={{ color: err }}>✕ 401 Unauthorized /api/transactions</span>,
                       <Prompt cwd="~/ryo">agent "fix these"</Prompt>,
                       <span style={{ color: ok }}>✓ fixed · 4 files changed</span>,
                     ]}
@@ -1273,24 +1730,43 @@ function SlideContent({
               </div>
             </Frame>
           </Canvas>
-          <Editor tabs={["review"]} activity={false} status={editorStatus("Esa + AI")} style={{ left: "50%" }}>
-            <span />
-          </Editor>
-          <Window title="Design review — Dashboard" x={54} y={8} w={42} h={27}>
+          <Nvim
+            title="esa@macbook: ~/berdua — nvim"
+            buffers={["review"]}
+            status={{ mode: "NORMAL", branch: "main", file: "review", right: ["Esa + AI"] }}
+            style={{ left: "50%" }}
+          >
+            <div className="pt-[1cqw]">
+              <NvimBuffer size={1.2} lines={[""]} />
+            </div>
+          </Nvim>
+          <Window title="Design review — Home" x={54} y={8} w={42} h={27}>
             <div className="relative h-full">
-              <div className="h-[72%] overflow-hidden">
-                <EngineerMock />
+              <div className="relative h-[72%] overflow-hidden bg-[#EEF1EE]">
+                {images[1] ? (
+                  <img
+                    src={images[1]}
+                    alt="Esa's AI-assisted output"
+                    className="absolute left-[4cqw] top-[1.2cqw] w-[14cqw] max-w-none"
+                    style={{ filter: "drop-shadow(0 0.4cqw 0.8cqw rgba(0,0,0,0.18))" }}
+                  />
+                ) : (
+                  <div className="absolute left-[4cqw] top-[1.2cqw] h-[29cqw] w-[14cqw] overflow-hidden rounded-[1.8cqw] border-[0.5cqw] border-[#141414]">
+                    <EsaAppMock />
+                  </div>
+                )}
               </div>
               <div className="flex h-[28%] items-center px-[1.8cqw]">
                 <Text size={1.7}>
                   Esa’s wall: <span className="text-[#8A8A8A]">design judgment</span>
                 </Text>
               </div>
-              <Bubble x={12.5} y={0.5}>Why is everything purple?</Bubble>
-              <Bubble x={26.5} y={5}>Emoji as icons?</Bubble>
-              <Bubble x={16.5} y={13.9}>Which one is primary?</Bubble>
+              <Bubble x={11.9} y={6}>What’s the hero here?</Bubble>
+              <Bubble x={16.6} y={9.6}>Why the gradient?</Bubble>
+              <Bubble x={16.6} y={13.4}>Four colors, four buttons?</Bubble>
             </div>
           </Window>
+          <Cursor x={64} y={36.2} name="Esa" color={C.esa} chat="This looks good, I will ship this!" />
           <Across y={38.6} size={5.2} sub="Errors weren’t the wall. AI fixes those.">
             And both hit
             <br />
@@ -1300,31 +1776,38 @@ function SlideContent({
       )
 
     case "capability":
+      return <Capability />
+
+    case "at-least-for-now":
+      // A build on top of Capability: the same slide underneath, Esa's note pops in over it.
       return (
-        <Canvas page="The overlap" toolbar={false} zoom={false}>
-          <Frame name="Capability ≠ Expertise" x={6} y={8} w={88} h={41}>
-            <div className="flex h-full flex-col justify-between p-[3.4cqw]">
-              <div className="self-start">
-                <Selected size="Text · 2 lines">
-                  <Display size={7.6} className="leading-[1]">
-                    Capability
-                    <br />≠ Expertise
-                  </Display>
-                </Selected>
-              </div>
-              <Text size={2.2} className="text-[#6B6B6B]">
-                Execution is getting cheaper.
-                <br />
-                <span className="text-[#141414]">Judgment is not.</span>
+        <>
+          <Capability />
+          <div className={`absolute inset-0 bg-[#111111]/15 ${preview ? "" : "build-dim"}`} />
+          <div className="absolute rotate-[-3deg]" style={{ left: cq(47), top: cq(12.6), width: cq(42) }}>
+            <div
+              className={`rounded-[0.4cqw] bg-[#CFF3DD] p-[2.6cqw] shadow-[0_1.4cqw_3.2cqw_rgba(0,0,0,0.28),0_0.2cqw_0.5cqw_rgba(0,0,0,0.12)] ${preview ? "" : "build-pop"}`}
+            >
+              <Text size={1.35} className="text-[#2F5E44]">
+                Capability ≠ Expertise. In current conditions.
               </Text>
+              <Display size={7.6} className="mt-[1cqw] leading-[0.95] text-[#0E2A1B]">
+                At least
+                <br />
+                for now.
+              </Display>
+              <p className="mt-[1.8cqw] text-right font-sans text-[1cqw] font-semibold text-[#2F5E44]">Esa</p>
             </div>
-          </Frame>
-        </Canvas>
+          </div>
+          <div className={preview ? "" : "build-pop-late"}>
+            <Cursor x={49.5} y={41.5} name="Esa" color={C.esa} />
+          </div>
+        </>
       )
 
     case "expertise-matter":
       return (
-        <Canvas page="The debate" toolbar={false} zoom={false}>
+        <Canvas page="The debate" zoom={false}>
           <Frame name="Does expertise even matter?" x={6} y={8} w={88} h={41}>
             <At x={4} y={3.4}>
               <Text size={1.5} className="text-[#6B6B6B]">
@@ -1348,42 +1831,56 @@ function SlideContent({
 
     case "perf-critique":
       return (
-        <Editor tabs={["VoteList.tsx"]} crumbs="ngopi/src/VoteList.tsx" status={editorStatus("Review · Esa → Ryo")}>
-          <div className="px-[3.4cqw] pt-[2.6cqw]">
-            <p className="font-mono text-[1.3cqw] text-[#6A9955]">// review: Ryo’s app</p>
-            <p className="mt-[0.8cqw] font-display text-[4.3cqw] font-semibold leading-[1.06] tracking-[-0.03em] text-white">
+        <Nvim
+          title="esa@macbook: ~/uang-berdua — nvim src/Beranda.tsx"
+          buffers={["Beranda.tsx", "api.ts"]}
+          status={{ mode: "NORMAL", branch: "main", file: "src/Beranda.tsx", right: ["Review · Esa → Ryo", "typescriptreact", "13:21"] }}
+          cmdline={<span style={{ color: NV.dim }}>4 comments · ]c next</span>}
+        >
+          <div className="px-[3.4cqw] pt-[2.4cqw]">
+            <p className="font-mono text-[1.3cqw]" style={{ color: NV.dim }}>
+              // review: Ryo’s app
+            </p>
+            <p className="mt-[0.8cqw] font-mono text-[3.5cqw] font-bold leading-[1.1] tracking-[-0.03em]" style={{ color: NV.fg }}>
               “Your app has performance issues.”
             </p>
           </div>
-          <div className="mt-[2.4cqw] grid grid-cols-[minmax(0,1fr)_30cqw] gap-[2.4cqw] pr-[3.4cqw]">
-            <CodeLines
+          <div className="mt-[2.2cqw] grid grid-cols-[minmax(0,1fr)_30cqw] gap-[2.4cqw] pr-[3.4cqw]">
+            <NvimBuffer
               size={1.25}
               start={12}
-              current={14}
+              current={13}
+              filler={false}
               lines={[
-                "export function VoteList({ cafes, votes }) {",
-                "  return cafes.map((cafe) => {",
-                "    const count = votes.filter((v) => v.cafe === cafe.id).length",
-                "    return <CafeCard key={cafe.id} cafe={cafe} count={count} />",
-                "  })",
+                "export default function Beranda() {",
+                '  const { data } = useQuery(["transactions"], fetchAllTransactions)',
+                "  if (!data) return <Splash />",
+                "  const total = data.reduce((sum, t) => sum + t.amount, 0)",
+                "  return <TotalBerdua total={total} />",
                 "}",
               ]}
             />
-            <div className="space-y-[0.9cqw]">
-              <ReviewNote name="Esa" color={C.esa} dark>
-                Ada dropped frames, performance issue.
+            <div className="space-y-[0.7cqw]">
+              <ReviewNote name="Esa" color={C.esa} dark compact>
+                Ini TTID-nya slow, bisa lebih dari 1s!
               </ReviewNote>
-              <ReviewNote name="Ryo" color={C.ryo} dark reply>
-                Tapi user bisa voting, kan? Emang mereka notice?
+              <ReviewNote name="Ryo" color={C.ryo} dark reply compact>
+                Apaan TTID?
+              </ReviewNote>
+              <ReviewNote name="Esa" color={C.esa} dark reply compact>
+                Time to initial display, itu loh loading awalan.
+              </ReviewNote>
+              <ReviewNote name="Ryo" color={C.ryo} dark reply compact>
+                Emang user bilang 1 detik itu lambat????
               </ReviewNote>
             </div>
           </div>
-        </Editor>
+        </Nvim>
       )
 
     case "slop-critique":
       return (
-        <Canvas page="The debate" toolbar={false} zoom={false}>
+        <Canvas page="The debate" zoom={false}>
           <At x={6} y={6.4} w={40}>
             <Text size={1.3} className="text-[#6B6B6B]">
               Review: Esa’s design
@@ -1392,12 +1889,27 @@ function SlideContent({
               “Your design looks like AI slop.”
             </Display>
           </At>
-          <Frame name="Esa · Dashboard" x={50} y={6.4} w={44} h={19.6}>
-            <EngineerMock />
-          </Frame>
+          <p className="absolute font-sans text-[0.76cqw] text-[#8A8A8A]" style={{ left: cq(63), top: cq(3.3) }}>
+            Esa · Home
+          </p>
+          {images[1] ? (
+            <img
+              src={images[1]}
+              alt="Esa's AI-assisted output"
+              className="absolute max-w-none object-contain"
+              style={{ left: cq(63), top: cq(4.6), height: cq(47), width: cq(47 * 0.4769), filter: "drop-shadow(0 0.8cqw 1.6cqw rgba(0,0,0,0.22))" }}
+            />
+          ) : (
+            <div
+              className="absolute overflow-hidden rounded-[2.4cqw] border-[0.8cqw] border-[#141414]"
+              style={{ left: cq(63), top: cq(4.6), height: cq(47), width: cq(47 * 0.4769) }}
+            >
+              <EsaAppMock />
+            </div>
+          )}
           <span
             className="absolute z-20 flex size-[2cqw] items-center justify-center rounded-full rounded-bl-none border-[0.15cqw] border-white font-sans text-[0.9cqw] font-semibold text-white shadow-[0_0.1cqw_0.4cqw_rgba(0,0,0,0.2)]"
-            style={{ left: cq(66.8), top: cq(20.8), background: C.ryo }}
+            style={{ left: cq(76), top: cq(17.4), background: C.ryo }}
           >
             R
           </span>
@@ -1416,7 +1928,7 @@ function SlideContent({
 
     case "user-or-ego":
       return (
-        <Canvas page="The debate" toolbar={false} zoom={false}>
+        <Canvas page="The debate" zoom={false}>
           <Frame name="The uncomfortable question" x={6} y={8} w={88} h={41}>
             <At x={4} y={4.6} w={80}>
               <Display size={5.4} className="leading-[1.04]">
@@ -1438,7 +1950,7 @@ function SlideContent({
 
     case "worth-solving":
       return (
-        <Canvas page="The debate" toolbar={false} zoom={false}>
+        <Canvas page="The debate" zoom={false}>
           <At x={6} y={5.4} w={40}>
             <Display size={4.4} className="leading-[1.02]">
               Not every problem is worth solving.
@@ -1456,7 +1968,7 @@ function SlideContent({
 
     case "expertise-tool":
       return (
-        <Canvas page="What matters" toolbar={false} zoom={false}>
+        <Canvas page="What matters" zoom={false}>
           <Frame name="Expertise" x={6} y={8} w={88} h={41}>
             <At x={4} y={4.4}>
               <Display size={6.2} className="leading-[1.02]">
@@ -1482,7 +1994,7 @@ function SlideContent({
 
     case "what-matters":
       return (
-        <Canvas page="What matters" toolbar={false} zoom={false}>
+        <Canvas page="What matters" zoom={false}>
           <Frame name="The real expertise" x={6} y={8} w={88} h={41}>
             <At x={4} y={3.4} w={46}>
               <Display size={4.2} className="leading-[1.04]">
@@ -1523,7 +2035,7 @@ function SlideContent({
 
     case "thirty-percent":
       return (
-        <Canvas page="The overlap" toolbar={false} zoom={false}>
+        <Canvas page="The overlap" zoom={false}>
           <Frame name="Pareto · 80:20" x={6} y={8} w={88} h={41}>
             <At x={4} y={3.4}>
               <Text size={1.5} className="text-[#6B6B6B]">
@@ -1566,7 +2078,7 @@ function SlideContent({
 
     case "outcomes":
       return (
-        <Canvas page="Closing" toolbar={false} zoom={false}>
+        <Canvas page="Closing" zoom={false}>
           <Frame name="Possible outcomes" x={6} y={8} w={88} h={41}>
             <At x={4} y={3.2}>
               <Text size={1.45} className="text-[#6B6B6B]">
@@ -1585,7 +2097,7 @@ function SlideContent({
 
     case "interesting-part":
       return (
-        <Canvas page="Closing" toolbar={false} zoom={false}>
+        <Canvas page="Closing" zoom={false}>
           <Frame name="What happens to our roles?" x={6} y={8} w={88} h={41}>
             <At x={4} y={3.4}>
               <Text size={1.6} className="text-[#6B6B6B]">
@@ -1616,7 +2128,7 @@ function SlideContent({
 
     case "thank-you":
       return (
-        <Canvas page="Closing" toolbar={false} zoom={false}>
+        <Canvas page="Closing" zoom={false}>
           <Frame name="Thank you" x={6} y={8} w={56} h={41}>
             <div className="flex h-full flex-col justify-between p-[3.6cqw]">
               <Display size={9.6} className="leading-[0.95]">
@@ -1661,6 +2173,31 @@ function SlideContent({
 }
 
 /* ----------------------------------------------------------- slide helpers */
+
+/** "Capability ≠ Expertise", also the picture under its build step "At least for now." */
+function Capability() {
+  return (
+    <Canvas page="The overlap" zoom={false}>
+      <Frame name="Capability ≠ Expertise" x={6} y={8} w={88} h={41}>
+        <div className="flex h-full flex-col justify-between p-[3.4cqw]">
+          <div className="self-start">
+            <Selected size="Text · 2 lines">
+              <Display size={7.6} className="leading-[1]">
+                Capability
+                <br />≠ Expertise
+              </Display>
+            </Selected>
+          </div>
+          <Text size={2.2} className="text-[#6B6B6B]">
+            Execution is getting cheaper.
+            <br />
+            <span className="text-[#141414]">Judgment is not.</span>
+          </Text>
+        </div>
+      </Frame>
+    </Canvas>
+  )
+}
 
 /** A quote from a real person, styled like a pinned comment on the canvas. */
 function Quote({
@@ -1919,13 +2456,13 @@ function Console() {
           <span className="flex-1">
             Uncaught TypeError: Cannot read properties of undefined (reading 'map')
             <br />
-            <span className="text-[#9A6A6A]">&nbsp;&nbsp;at Dashboard (App.tsx:42:17)</span>
+            <span className="text-[#9A6A6A]">&nbsp;&nbsp;at Beranda (App.tsx:42:17)</span>
           </span>
           <span className="rounded-full bg-[#C5221F] px-[0.45cqw] text-[0.65cqw] text-white">37</span>
         </div>
         <div className={`${row} border-[#F9D6D5] bg-[#FCEBEB] text-[#C5221F]`}>
           <span>✕</span>
-          <span className="flex-1">GET /api/projects 401 (Unauthorized)</span>
+          <span className="flex-1">GET /api/transactions 401 (Unauthorized)</span>
         </div>
         <div className={`${row} border-[#F9D6D5] bg-[#FCEBEB] text-[#C5221F]`}>
           <span>✕</span>
@@ -1937,7 +2474,7 @@ function Console() {
         </div>
         <div className={`${row} border-[#F6E3A8] bg-[#FEF7E0] text-[#7A5D00]`}>
           <span>▲</span>
-          <span className="flex-1">&lt;ProjectList&gt; re-rendered 1,204 times</span>
+          <span className="flex-1">&lt;Riwayat&gt; re-rendered 1,204 times</span>
         </div>
       </div>
     </div>
@@ -1948,7 +2485,7 @@ function Petuah({ preview }: { preview: boolean }) {
   const [checked, setChecked] = useState(false)
   const Toast = preview ? "div" : "button"
   return (
-    <Canvas page="Petuah Gen Z™" toolbar={false} zoom={false}>
+    <Canvas page="Petuah Gen Z™" zoom={false}>
       <Frame name="Petuah Gen Z™" x={6} y={8} w={88} h={41}>
         <At x={4} y={3}>
           <p className="font-sans text-[1cqw] text-[#8A8A8A]">Petuah Gen Z™ · berlaku buat designer dan engineer</p>
@@ -2046,12 +2583,21 @@ export function SlideFrame({
       <div
         ref={root}
         data-slide-root={preview ? undefined : id}
-        className={`absolute inset-0 ${preview ? "" : "slide-enter"}`}
+        data-canvas-source={id}
+        className={`absolute inset-0 ${preview || slides[index]?.build ? "" : "slide-enter"}`}
         key={index}
       >
         <SlideContent index={index} images={images} preview={preview} />
       </div>
-      <CanvasLayers key={`layers-${index}`} slide={id} animate={!preview} />
+      <CanvasLayers
+        key={`layers-${index}`}
+        slide={id}
+        animate={!preview}
+        renderSource={(from) => {
+          const at = slides.findIndex((item) => item.id === from)
+          return at >= 0 ? <SlideContent index={at} images={images} preview /> : null
+        }}
+      />
     </div>
   )
 }
@@ -2075,7 +2621,7 @@ export function CustomSlideView({
   const title = slide.title.trim() || "Untitled slide"
   const width = image ? 42 : 80
   return (
-    <Canvas page={chapter} toolbar={false} zoom={false}>
+    <Canvas page={chapter} zoom={false}>
       <Frame name={title} x={6} y={8} w={88} h={41}>
         {slide.layout === "statement" ? (
           <>
@@ -2134,9 +2680,15 @@ export function CustomSlideView({
   )
 }
 
+/** Photos bundled with the artifact preview (it cannot reach the API). */
+const bundledImages: Record<string, string> = {}
+export function setBundledImages(images: Record<string, string>) {
+  Object.assign(bundledImages, images)
+}
+
 /** Where an added slide's photo is served (the version keeps caches honest). */
 export const slideImageUrl = (slide: Pick<CustomSlide, "id" | "image_at">) =>
-  slide.image_at ? `${REVIEW_API}/slides/${slide.id}/image?v=${encodeURIComponent(slide.image_at)}` : null
+  bundledImages[slide.id] ?? (slide.image_at ? `${REVIEW_API}/slides/${slide.id}/image?v=${encodeURIComponent(slide.image_at)}` : null)
 
 /** A slide-sized box for previews outside SlideFrame (the slide editor). */
 export function SlideBox({ children }: { children: ReactNode }) {

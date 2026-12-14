@@ -105,7 +105,8 @@ function cleanCanvasDoc(input) {
   const layers = [];
   if (Array.isArray(input.layers))
     for (const layer of input.layers.slice(0, 80)) {
-      if (!layer || typeof layer !== "object" || !/^l[a-z0-9]{4,20}$/.test(layer.id) || !["text", "image", "shape"].includes(layer.kind)) continue;
+      if (!layer || typeof layer !== "object" || !/^l[a-z0-9]{4,20}$/.test(layer.id) || !["text", "image", "shape", "clone"].includes(layer.kind)) continue;
+      if (layer.kind === "clone" && (!SLIDE.test(layer.from || "") || !CANVAS_PATH.test(layer.path || "") || !CANVAS_TAG.test(layer.tag || ""))) continue;
       layers.push(
         prune({
           id: layer.id,
@@ -123,12 +124,18 @@ function cleanCanvasDoc(input) {
           color: color(layer.color),
           align: ["left", "center", "right"].includes(layer.align) ? layer.align : undefined,
           line: num(layer.line, 0.5, 4),
+          track: num(layer.track, -0.5, 1),
           image: layer.image === null ? null : image(layer.image),
           fit: ["cover", "contain"].includes(layer.fit) ? layer.fit : undefined,
           label: str(layer.label, 40),
           fill: color(layer.fill),
           radius: num(layer.radius, 0, 100),
           ellipse: layer.ellipse === true ? true : undefined,
+          from: layer.kind === "clone" ? layer.from : undefined,
+          path: layer.kind === "clone" ? layer.path : undefined,
+          tag: layer.kind === "clone" ? layer.tag : undefined,
+          sw: layer.kind === "clone" ? num(layer.sw, 0.1, 300) : undefined,
+          sh: layer.kind === "clone" ? num(layer.sh, 0.1, 300) : undefined,
         }),
       );
     }

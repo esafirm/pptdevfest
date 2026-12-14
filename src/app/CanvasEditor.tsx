@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
-import type { CSSProperties, DragEvent as ReactDragEvent, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react"
+import type { CSSProperties, DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react"
+import { createPortal } from "react-dom"
 import { Icon } from "./deck"
 import type { Slide } from "./deck"
 import {
@@ -11,6 +12,7 @@ import {
   SLIDE_W,
   addGoogleFont,
   addLayer,
+  addLayers,
   canRedo,
   canUndo,
   canvasDoc,
@@ -19,18 +21,23 @@ import {
   flushCanvas,
   fontStack,
   isTextElement,
+  keyOf,
   moveLayer,
   newLayerId,
   nodeAt,
+  patchMany,
   pathOf,
   previewGoogleFont,
+  primaryOf,
+  readClipboard,
   redo,
   remember,
   removeFont,
-  removeLayer,
+  removeLayers,
   resetNode,
   resetSlide,
   sameSelection,
+  setClipboard,
   setDoc,
   setUi,
   undo,
@@ -46,12 +53,14 @@ import type { Layer, NodeEdit, Selection } from "./canvas"
 
 /*
  * Edit canvas: a Canva / Figma-style editor on top of the slide that is open.
- *   click            select (layers first, then the slide's own elements)
- *   drag             move, with smart guides (hold Cmd/Ctrl to move freely)
+ *   click / ⇧click   select / add to the selection; drag on empty space = marquee
+ *   drag             move, with smart guides (⌘/Ctrl: no snapping, ⇧: straight); ⌥/Alt-drag = duplicate
  *   handles          resize layers, scale the slide's own elements, rotate (round handle)
- *   double-click     type over text
+ *   double-click     type over text · right-click: menu
+ *   ⌘C ⌘X ⌘V ⌘D ⌘A   copy, cut, paste (also onto another slide), duplicate, select all added elements
  *   drop / paste     an image: fills a placeholder, replaces an image, or adds a new one
- *   T R O            add text, rectangle, ellipse · Delete · arrows nudge · Cmd+D · Cmd+Z
+ *   T R O            add text, rectangle, ellipse · Delete · arrows nudge · ⌘Z
+ * The slide's own elements copy as editable text (text) or as live copies (everything else).
  * Everything lands in canvas.ts and is saved for everyone.
  */
 
@@ -61,6 +70,7 @@ const SNAP_PX = 5
 
 type Box = { cx: number; cy: number; w: number; h: number; r: number }
 type Guides = { x: number[]; y: number[] }
+type Rect = { l: number; t: number; r: number; b: number }
 
 const round = (value: number, places = 2) => Math.round(value * 10 ** places) / 10 ** places
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
@@ -71,10 +81,12 @@ const rotate = (x: number, y: number, degrees: number) => {
 const errorText = (failure: unknown, fallback: string) => (failure instanceof Error ? failure.message : fallback)
 const typingTarget = (target: EventTarget | null) =>
   target instanceof HTMLElement && target.matches('input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select, [contenteditable="true"]')
+const select = (items: Selection[]) => setUi({ selected: items, editing: null })
+const parentOf = (path: string) => path.split(".").slice(0, -1).join(".")
 
 /* ------------------------------------------------------------ DOM lookups */
 
-function frameOf(stage: HTMLElement | null, slide: string) {
+function frameOf(stage: HTMLElement | null | Document, slide: string) {
   return stage?.querySelector<HTMLElement>(`[data-slide-frame="${CSS.escape(slide)}"]`) ?? null
 }
 function rootOf(frame: HTMLElement | null) {
@@ -83,6 +95,12 @@ function rootOf(frame: HTMLElement | null) {
 function layerElement(frame: HTMLElement | null, id: string) {
   return frame?.querySelector<HTMLElement>(`[data-layer="${CSS.escape(id)}"]`) ?? null
 }
+const elementOf = (frame: HTMLElement | null, item: Selection) => {
+  if (item.kind === "layer") return layerElement(frame, item.id)
+  const root = rootOf(frame)
+  return root ? nodeAt(root, item.path) : null
+}
+const tagOf = (frame: HTMLElement | null, item: Selection) => (item.kind === "node" ? elementOf(frame, item)?.tagName.toLowerCase() ?? "" : "")
 
 /** Where a selection sits, in px from the slide's top-left corner. */
 function boxOf(frame: HTMLElement | null, slide: string, selection: Selection | null): Box | null {
@@ -95,41 +113,81 @@ function boxOf(frame: HTMLElement | null, slide: string, selection: Selection | 
     const h = element.offsetHeight
     return { cx: element.offsetLeft + w / 2, cy: element.offsetTop + h / 2, w, h, r: layer.r || 0 }
   }
-  const root = rootOf(frame)
-  const element = root && nodeAt(root, selection.path)
+  const element = elementOf(frame, selection)
   if (!element) return null
   const rect = element.getBoundingClientRect()
   const base = frame.getBoundingClientRect()
   return { cx: rect.left - base.left + rect.width / 2, cy: rect.top - base.top + rect.height / 2, w: rect.width, h: rect.height, r: 0 }
 }
 
-/** The element under a point: the slide's own deepest block, ignoring full-slide backgrounds. */
+/** The upright rectangle around a box (rotation included). */
+function rectOf(box: Box): Rect {
+  const corners = [
+    [-1, -1],
+    [1, -1],
+    [1, 1],
+    [-1, 1],
+  ].map(([sx, sy]) => rotate((sx * box.w) / 2, (sy * box.h) / 2, box.r))
+  const xs = corners.map((point) => box.cx + point.x)
+  const ys = corners.map((point) => box.cy + point.y)
+  return { l: Math.min(...xs), t: Math.min(...ys), r: Math.max(...xs), b: Math.max(...ys) }
+}
+
+function boundsOf(frame: HTMLElement | null, slide: string, items: Selection[]): Rect | null {
+  const rects = items.map((item) => boxOf(frame, slide, item)).filter((box): box is Box => Boolean(box)).map(rectOf)
+  if (!rects.length) return null
+  return { l: Math.min(...rects.map((r) => r.l)), t: Math.min(...rects.map((r) => r.t)), r: Math.max(...rects.map((r) => r.r)), b: Math.max(...rects.map((r) => r.b)) }
+}
+
+/* ------------------------------------------------------------ hit testing */
+
+const TRANSPARENT = /^(transparent|rgba\([^)]*,\s*0\))$/
+
+/** Does the element itself paint something at this point (text, picture, fill or border), not just hold others? */
+function paintsAt(element: Element, x: number, y: number) {
+  if (element instanceof HTMLImageElement || element instanceof SVGSVGElement || element instanceof HTMLCanvasElement || element instanceof HTMLVideoElement)
+    return true
+  const style = getComputedStyle(element)
+  if (style.visibility === "hidden" || style.opacity === "0") return false
+  if (style.backgroundImage !== "none" || !TRANSPARENT.test(style.backgroundColor)) return true
+  for (const node of element.childNodes) {
+    if (node.nodeType !== Node.TEXT_NODE || !node.textContent?.trim()) continue
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    for (const rect of range.getClientRects()) if (x >= rect.left - 3 && x <= rect.right + 3 && y >= rect.top - 3 && y <= rect.bottom + 3) return true
+  }
+  const border = Math.max(parseFloat(style.borderTopWidth), parseFloat(style.borderRightWidth), parseFloat(style.borderBottomWidth), parseFloat(style.borderLeftWidth)) || 0
+  const outline = style.boxShadow !== "none" ? 2 : 0
+  const edge = border || outline
+  if (edge) {
+    const rect = element.getBoundingClientRect()
+    const near = edge + 3
+    if (x - rect.left < near || rect.right - x < near || y - rect.top < near || rect.bottom - y < near) return true
+  }
+  return false
+}
+
+/** The slide's own element under a point: the top-most one that shows something there. */
 function hitNode(frame: HTMLElement, x: number, y: number): HTMLElement | null {
   const root = rootOf(frame)
   if (!root) return null
   const slideRect = frame.getBoundingClientRect()
-  let best: Element | null = null
-  let bestDepth = -1
-  const walk = (element: Element, depth: number) => {
-    for (const child of element.children) {
-      const rect = child.getBoundingClientRect()
-      const inside = rect.width > 0 && rect.height > 0 && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom
-      if (inside && depth >= bestDepth) {
-        best = child
-        bestDepth = depth
-      }
-      if (!(child instanceof SVGElement)) walk(child, depth + 1)
+  for (let found of document.elementsFromPoint(x, y)) {
+    if (!root.contains(found) || found === root) continue
+    // A part of an icon selects the whole icon.
+    if (found instanceof SVGElement && !(found instanceof SVGSVGElement && !found.ownerSVGElement)) {
+      let svg: SVGElement | null = found
+      while (svg?.ownerSVGElement) svg = svg.ownerSVGElement
+      if (svg) found = svg
     }
+    if (!paintsAt(found, x, y)) continue
+    // Inline bits of a sentence select the sentence.
+    while (found.parentElement && found.parentElement !== root && getComputedStyle(found).display === "inline") found = found.parentElement
+    const rect = found.getBoundingClientRect()
+    if (rect.width >= slideRect.width * 0.94 && rect.height >= slideRect.height * 0.94) continue
+    if ("style" in found) return found as unknown as HTMLElement
   }
-  walk(root, 0)
-  let found = best as Element | null
-  // Inline bits of a sentence select the sentence.
-  while (found && found !== root && found.parentElement !== root && getComputedStyle(found).display === "inline") found = found.parentElement
-  if (!found || found === root || !("style" in found)) return null
-  const rect = found.getBoundingClientRect()
-  if (rect.width >= slideRect.width * 0.94 && rect.height >= slideRect.height * 0.94) return null
-  if (getComputedStyle(found).visibility === "hidden") return null
-  return found as HTMLElement
+  return null
 }
 
 function hitLayer(frame: HTMLElement, slide: string, x: number, y: number): string | null {
@@ -154,18 +212,45 @@ function hitTest(frame: HTMLElement | null, slide: string, x: number, y: number)
   return path ? { kind: "node", path } : null
 }
 
+/** Everything a marquee can catch: added elements, and the slide's own text, pictures and icons. */
+function marqueeItems(frame: HTMLElement, slide: string, area: Rect): Selection[] {
+  const base = frame.getBoundingClientRect()
+  const inside = (rect: Rect) => rect.l < area.r && rect.r > area.l && rect.t < area.b && rect.b > area.t
+  const found: Selection[] = []
+  for (const layer of canvasDoc(slide).layers) {
+    const box = boxOf(frame, slide, { kind: "layer", id: layer.id })
+    if (box && inside(rectOf(box))) found.push({ kind: "layer", id: layer.id })
+  }
+  const root = rootOf(frame)
+  if (!root) return found
+  for (const element of root.querySelectorAll<HTMLElement>("*")) {
+    const text = isTextElement(element)
+    const picture = element instanceof HTMLImageElement || (element instanceof SVGSVGElement && !element.ownerSVGElement)
+    if (!text && !picture) continue
+    if (getComputedStyle(element).visibility === "hidden") continue
+    const rect = element.getBoundingClientRect()
+    const local = { l: rect.left - base.left, t: rect.top - base.top, r: rect.right - base.left, b: rect.bottom - base.top }
+    // Fully inside, so a marquee over a paragraph doesn't pick up the whole slide.
+    if (rect.width && local.l >= area.l && local.r <= area.r && local.t >= area.t && local.b <= area.b) {
+      const path = pathOf(element, root)
+      if (path) found.push({ kind: "node", path })
+    }
+  }
+  return found
+}
+
 /** Readable name for a slide element in the panel. */
-function describe(element: HTMLElement | null) {
+function describe(element: Element | null) {
   if (!element) return "Element"
   if (element instanceof HTMLImageElement) return "Image"
   if (element instanceof SVGElement) return "Icon"
-  const text = element.innerText?.trim().replace(/\s+/g, " ")
+  const text = (element as HTMLElement).innerText?.trim().replace(/\s+/g, " ")
   if (text && isTextElement(element)) return `Text · “${text.length > 26 ? `${text.slice(0, 26)}…` : text}”`
   if (text) return `Group · “${text.length > 22 ? `${text.slice(0, 22)}…` : text}”`
   return "Shape"
 }
 
-/* ------------------------------------------------------------ new layers */
+/* ------------------------------------------------------------ new layers, copies */
 
 function newText(x = 35, y = 24): Layer {
   return { id: newLayerId(), kind: "text", x, y, w: 30, h: 6, r: 0, text: "Type something", font: "Funnel Sans", size: 3, weight: 600, color: "#141414", align: "left", line: 1.15 }
@@ -187,7 +272,175 @@ function insert(slide: string, layer: Layer) {
   }
   addLayer(slide, layer)
   const selection: Selection = { kind: "layer", id: layer.id }
-  setUi({ selection, editing: layer.kind === "text" ? selection : null })
+  setUi({ selected: [selection], editing: layer.kind === "text" ? selection : null })
+}
+
+const rgbToHex = (color: string) => {
+  const match = color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/)
+  if (!match) return color.startsWith("#") ? color : "#141414"
+  return `#${match
+    .slice(1, 4)
+    .map((part) => Number(part).toString(16).padStart(2, "0"))
+    .join("")}`.toUpperCase()
+}
+const firstFamily = (stack: string) => stack.split(",")[0]?.replace(/["']/g, "").trim() || "Inter"
+
+/**
+ * Layers that copy the selection: added elements as they are; the slide's own text as an editable text box
+ * in the same font; anything else (pictures, icons, groups) as a live copy.
+ */
+function copiesOf(frame: HTMLElement | null, slide: string, items: Selection[]): Layer[] {
+  if (!frame) return []
+  const doc = canvasDoc(slide)
+  const base = frame.getBoundingClientRect()
+  const unit = base.width / SLIDE_W
+  const layers: Layer[] = []
+  // Keep the stacking order of added elements.
+  const order = (item: Selection) => (item.kind === "layer" ? doc.layers.findIndex((layer) => layer.id === item.id) : -1)
+  for (const item of [...items].sort((a, b) => order(a) - order(b))) {
+    if (item.kind === "layer") {
+      const layer = doc.layers.find((entry) => entry.id === item.id)
+      if (layer) layers.push({ ...layer, id: newLayerId() })
+      continue
+    }
+    const element = elementOf(frame, item)
+    if (!element) continue
+    const rect = element.getBoundingClientRect()
+    const x = round((rect.left - base.left) / unit)
+    const y = round((rect.top - base.top) / unit)
+    const w = round(rect.width / unit)
+    const h = round(rect.height / unit)
+    if (isTextElement(element)) {
+      const style = getComputedStyle(element)
+      const size = parseFloat(style.fontSize) / unit
+      const line = style.lineHeight.endsWith("px") ? parseFloat(style.lineHeight) / parseFloat(style.fontSize) : 1.2
+      const align = style.textAlign === "center" || style.textAlign === "right" ? style.textAlign : "left"
+      const track = style.letterSpacing === "normal" ? 0 : parseFloat(style.letterSpacing) / parseFloat(style.fontSize)
+      const color = style.webkitTextFillColor && !TRANSPARENT.test(style.webkitTextFillColor) ? style.webkitTextFillColor : style.color
+      layers.push({
+        id: newLayerId(),
+        kind: "text",
+        x,
+        y,
+        w: Math.max(2, round(w + 1)),
+        h,
+        r: canvasDoc(slide).nodes[item.path]?.r ?? 0,
+        text: element.innerText,
+        font: firstFamily(style.fontFamily),
+        size: round(size, 3),
+        weight: Number(style.fontWeight) || 400,
+        color: rgbToHex(TRANSPARENT.test(color) ? "#141414" : color),
+        align,
+        line: round(line, 2),
+        track: round(track || 0, 3),
+      })
+      continue
+    }
+    const natural = element instanceof HTMLElement ? { w: element.offsetWidth / unit, h: element.offsetHeight / unit } : { w, h }
+    const tag = element.tagName.toLowerCase()
+    layers.push({ id: newLayerId(), kind: "clone", from: slide, path: item.path, tag, x, y, w, h, r: 0, sw: round(natural.w || w, 3), sh: round(natural.h || h, 3) })
+  }
+  return layers
+}
+
+/** Duplicate in place (offset > 0 shifts the copies) and select the copies. */
+function duplicate(frame: HTMLElement | null, slide: string, items: Selection[], offset = 2) {
+  const copies = copiesOf(frame, slide, items).map((layer) => ({ ...layer, x: round(layer.x + offset), y: round(layer.y + offset) }))
+  if (!copies.length) return []
+  remember(slide, true)
+  addLayers(slide, copies)
+  const selected = copies.map((layer) => ({ kind: "layer", id: layer.id }) as Selection)
+  select(selected)
+  return selected
+}
+
+function copy(frame: HTMLElement | null, slide: string, items: Selection[]) {
+  const layers = copiesOf(frame, slide, items)
+  if (layers.length) setClipboard({ from: slide, layers })
+  return layers.length
+}
+
+function removeItems(frame: HTMLElement | null, slide: string, items: Selection[]) {
+  if (!items.length) return
+  remember(slide, true)
+  const nodes: Record<string, { tag: string; patch: Partial<NodeEdit> }> = {}
+  for (const item of items) if (item.kind === "node") nodes[item.path] = { tag: tagOf(frame, item), patch: { hide: true } }
+  if (Object.keys(nodes).length) patchMany(slide, {}, nodes)
+  removeLayers(
+    slide,
+    items.filter((item): item is { kind: "layer"; id: string } => item.kind === "layer").map((item) => item.id),
+  )
+  select([])
+}
+
+/** Paste what was copied (from any slide). On the slide it came from, copies land a little lower-right. */
+function paste(slide: string) {
+  const clip = readClipboard()
+  if (!clip?.layers.length) return false
+  const doc = canvasDoc(slide)
+  let shift = 0
+  const overlaps = (offset: number) =>
+    clip.layers.some((layer) => doc.layers.some((item) => Math.abs(item.x - (layer.x + offset)) < 0.5 && Math.abs(item.y - (layer.y + offset)) < 0.5))
+  if (clip.from === slide) shift = 2
+  while (overlaps(shift) && shift < 40) shift += 2
+  const layers = clip.layers.map((layer) => ({ ...layer, id: newLayerId(), x: round(layer.x + shift), y: round(layer.y + shift) }))
+  remember(slide, true)
+  addLayers(slide, layers)
+  select(layers.map((layer) => ({ kind: "layer", id: layer.id }) as Selection))
+  return true
+}
+
+/** Move items by (dx, dy) slide units from where they were at the start. */
+function moveItems(frame: HTMLElement | null, slide: string, items: { item: Selection; tag: string; x: number; y: number }[], dx: number, dy: number) {
+  const layers: Record<string, Partial<Layer>> = {}
+  const nodes: Record<string, { tag: string; patch: Partial<NodeEdit> }> = {}
+  for (const entry of items) {
+    const x = round(entry.x + dx)
+    const y = round(entry.y + dy)
+    if (entry.item.kind === "layer") layers[entry.item.id] = { x, y }
+    else nodes[entry.item.path] = { tag: entry.tag, patch: { x: x || undefined, y: y || undefined } }
+  }
+  patchMany(slide, layers, nodes)
+  void frame
+}
+
+const startOf = (frame: HTMLElement | null, slide: string, items: Selection[]) =>
+  items.map((item) => {
+    const doc = canvasDoc(slide)
+    const current = item.kind === "layer" ? doc.layers.find((layer) => layer.id === item.id) : doc.nodes[item.path]
+    return { item, tag: tagOf(frame, item), x: current?.x ?? 0, y: current?.y ?? 0 }
+  })
+
+type Align = "left" | "center" | "right" | "top" | "middle" | "bottom"
+
+/** Line items up: with one item, on the slide; with several, on the selection's edges. */
+function align(frame: HTMLElement | null, slide: string, items: Selection[], how: Align) {
+  if (!frame || !items.length) return
+  const unit = frame.clientWidth / SLIDE_W
+  const target = items.length > 1 ? boundsOf(frame, slide, items) : { l: 0, t: 0, r: frame.clientWidth, b: frame.clientHeight }
+  if (!target) return
+  remember(slide, true)
+  const starts = startOf(frame, slide, items)
+  const layers: Record<string, Partial<Layer>> = {}
+  const nodes: Record<string, { tag: string; patch: Partial<NodeEdit> }> = {}
+  for (const entry of starts) {
+    const box = boxOf(frame, slide, entry.item)
+    if (!box) continue
+    const rect = rectOf(box)
+    let dx = 0
+    let dy = 0
+    if (how === "left") dx = target.l - rect.l
+    if (how === "center") dx = (target.l + target.r) / 2 - (rect.l + rect.r) / 2
+    if (how === "right") dx = target.r - rect.r
+    if (how === "top") dy = target.t - rect.t
+    if (how === "middle") dy = (target.t + target.b) / 2 - (rect.t + rect.b) / 2
+    if (how === "bottom") dy = target.b - rect.b
+    const x = round(entry.x + dx / unit)
+    const y = round(entry.y + dy / unit)
+    if (entry.item.kind === "layer") layers[entry.item.id] = { x, y }
+    else nodes[entry.item.path] = { tag: entry.tag, patch: { x: x || undefined, y: y || undefined } }
+  }
+  patchMany(slide, layers, nodes)
 }
 
 /** An image file dropped or pasted: into the placeholder/image under it, or as a new image. */
@@ -199,17 +452,15 @@ async function placeImage(slide: string, file: File, target: Selection | null, a
     const layer = doc.layers.find((item) => item.id === target.id)
     if (layer?.kind === "image") {
       updateLayer(slide, layer.id, { image: id })
-      setUi({ selection: target })
+      select([target])
       return
     }
   }
   if (target?.kind === "node") {
-    const frame = document.querySelector<HTMLElement>(`[data-slide-frame="${CSS.escape(slide)}"]`)
-    const root = rootOf(frame)
-    const element = root && nodeAt(root, target.path)
+    const element = elementOf(frameOf(document, slide), target)
     if (element instanceof HTMLImageElement) {
       updateNode(slide, target.path, "img", { src: id })
-      setUi({ selection: target })
+      select([target])
       return
     }
   }
@@ -218,13 +469,15 @@ async function placeImage(slide: string, file: File, target: Selection | null, a
   const center = at ?? { x: SLIDE_W / 2, y: SLIDE_H / 2 }
   const layer = { ...newImage(round(center.x - w / 2), round(center.y - h / 2), round(w), round(h)), image: id, radius: 0 }
   addLayer(slide, layer)
-  setUi({ selection: { kind: "layer", id: layer.id } })
+  select([{ kind: "layer", id: layer.id }])
 }
 
 /* ------------------------------------------------------------ overlay on the slide */
 
+type Start = { item: Selection; tag: string; x: number; y: number }
 type Drag =
-  | { mode: "move"; selection: Selection; tag: string; startX: number; startY: number; origin: { x: number; y: number }; box: Box; moved: boolean }
+  | { mode: "move"; items: Start[]; startX: number; startY: number; bounds: Rect; moved: boolean }
+  | { mode: "marquee"; startX: number; startY: number; base: Selection[] }
   | { mode: "resize"; id: string; handle: [number, number]; startX: number; startY: number; start: Layer & { mh: number }; unit: number; keep: boolean }
   | { mode: "scale"; path: string; tag: string; cx: number; cy: number; distance: number; s: number }
   | { mode: "rotate"; selection: Selection; tag: string; cx: number; cy: number; angle: number; r: number }
@@ -240,6 +493,8 @@ const HANDLES: [number, number][] = [
   [-1, 0],
 ]
 
+type Menu = { x: number; y: number } | null
+
 export function CanvasOverlay({
   slide,
   stage,
@@ -253,14 +508,24 @@ export function CanvasOverlay({
 }) {
   const id = slide.id
   const doc = useCanvasDoc(id)
-  const { selection, editing } = useCanvasUi()
+  const { selected, editing } = useCanvasUi()
   const overlay = useRef<HTMLDivElement>(null)
   const drag = useRef<Drag | null>(null)
   const [hover, setHover] = useState<Selection | null>(null)
   const [guides, setGuides] = useState<Guides>({ x: [], y: [] })
+  const [marquee, setMarquee] = useState<Rect | null>(null)
   const [dropping, setDropping] = useState(false)
+  const [menu, setMenu] = useState<Menu>(null)
   const [, redraw] = useState(0)
-  const frame = () => frameOf(stage.current, id)
+  const frame = useCallback(() => frameOf(stage.current, id), [stage, id])
+
+  // While editing, every element of the slide can be hit (some are pointer-events: none by design).
+  useEffect(() => {
+    const style = document.createElement("style")
+    style.textContent = "[data-slide-root] * { pointer-events: auto !important; }"
+    document.head.appendChild(style)
+    return () => style.remove()
+  }, [])
 
   // Keep the boxes on the elements when the window or slide resizes, and after fonts load.
   useEffect(() => {
@@ -273,49 +538,40 @@ export function CanvasOverlay({
       observer.disconnect()
       window.clearTimeout(timer)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id])
+  }, [frame])
 
   // Another slide: nothing selected there yet.
   useEffect(() => {
-    setUi({ selection: null, editing: null })
+    setUi({ selected: [], editing: null })
     setHover(null)
+    setMenu(null)
   }, [id])
-
-  const tagOf = useCallback(
-    (selection: Selection) => {
-      if (selection.kind === "layer") return ""
-      const root = rootOf(frameOf(stage.current, id))
-      return (root && nodeAt(root, selection.path)?.tagName.toLowerCase()) || ""
-    },
-    [id, stage],
-  )
 
   const point = (event: { clientX: number; clientY: number }) => {
     const base = frame()?.getBoundingClientRect()
-    if (!base) return { x: 0, y: 0, unit: 1 }
+    if (!base) return { x: 0, y: 0 }
     const unit = base.width / SLIDE_W
-    return { x: (event.clientX - base.left) / unit, y: (event.clientY - base.top) / unit, unit }
+    return { x: (event.clientX - base.left) / unit, y: (event.clientY - base.top) / unit }
   }
 
   const startText = useCallback(
     (selection: Selection) => {
       if (selection.kind === "layer") {
         const layer = canvasDoc(id).layers.find((item) => item.id === selection.id)
-        if (layer?.kind === "text") setUi({ selection, editing: selection })
+        if (layer?.kind === "text") setUi({ selected: [selection], editing: selection })
         return
       }
-      const root = rootOf(frameOf(stage.current, id))
-      const element = root && nodeAt(root, selection.path)
-      if (element && isTextElement(element)) setUi({ selection, editing: selection })
+      const element = elementOf(frame(), selection)
+      if (element && isTextElement(element)) setUi({ selected: [selection], editing: selection })
     },
-    [id, stage],
+    [id, frame],
   )
 
   /* -------------------------------------------------- pointer */
 
   const onPointerDown = (event: ReactPointerEvent) => {
     if (event.button !== 0 || editing) return
+    setMenu(null)
     // Clicking the slide leaves a panel field, so shortcuts (⌘Z, Delete, T…) reach the canvas.
     const active = document.activeElement
     if (active instanceof HTMLElement && typingTarget(active)) active.blur()
@@ -324,25 +580,26 @@ export function CanvasOverlay({
     const element = frame()
     if (!element) return
     const base = element.getBoundingClientRect()
-    if (handle && selection) {
+    const single = selected.length === 1 ? selected[0] : null
+    if (handle && single) {
       event.preventDefault()
       overlay.current?.setPointerCapture(event.pointerId)
-      const box = boxOf(element, id, selection)
+      const box = boxOf(element, id, single)
       if (!box) return
       const cx = base.left + box.cx
       const cy = base.top + box.cy
       const kind = handle.dataset.handle!
-      const tag = tagOf(selection)
+      const tag = tagOf(element, single)
       if (kind === "rotate") {
-        const current = selection.kind === "layer" ? canvasDoc(id).layers.find((item) => item.id === selection.id)?.r ?? 0 : canvasDoc(id).nodes[selection.path]?.r ?? 0
+        const current = single.kind === "layer" ? canvasDoc(id).layers.find((item) => item.id === single.id)?.r ?? 0 : canvasDoc(id).nodes[single.path]?.r ?? 0
         remember(id, true)
-        drag.current = { mode: "rotate", selection, tag, cx, cy, angle: (Math.atan2(event.clientY - cy, event.clientX - cx) * 180) / Math.PI, r: current }
+        drag.current = { mode: "rotate", selection: single, tag, cx, cy, angle: (Math.atan2(event.clientY - cy, event.clientX - cx) * 180) / Math.PI, r: current }
         return
       }
       const [hx, hy] = kind.split(",").map(Number) as [number, number]
       remember(id, true)
-      if (selection.kind === "layer") {
-        const layer = canvasDoc(id).layers.find((item) => item.id === selection.id)
+      if (single.kind === "layer") {
+        const layer = canvasDoc(id).layers.find((item) => item.id === single.id)
         if (!layer) return
         const unit = base.width / SLIDE_W
         drag.current = {
@@ -353,30 +610,40 @@ export function CanvasOverlay({
           startY: event.clientY,
           start: { ...layer, mh: box.h / unit },
           unit,
-          keep: layer.kind === "image",
+          keep: layer.kind === "image" || layer.kind === "clone",
         }
       } else {
-        drag.current = { mode: "scale", path: selection.path, tag, cx, cy, distance: Math.hypot(event.clientX - cx, event.clientY - cy) || 1, s: canvasDoc(id).nodes[selection.path]?.s ?? 1 }
+        drag.current = { mode: "scale", path: single.path, tag, cx, cy, distance: Math.hypot(event.clientX - cx, event.clientY - cy) || 1, s: canvasDoc(id).nodes[single.path]?.s ?? 1 }
       }
       return
     }
     const hit = hitTest(element, id, event.clientX, event.clientY)
-    setUi({ selection: hit, editing: null })
-    if (!hit) return
-    const box = boxOf(element, id, hit)
-    if (!box) return
-    const current = hit.kind === "layer" ? canvasDoc(id).layers.find((item) => item.id === hit.id) : canvasDoc(id).nodes[hit.path]
     overlay.current?.setPointerCapture(event.pointerId)
-    drag.current = {
-      mode: "move",
-      selection: hit,
-      tag: tagOf(hit),
-      startX: event.clientX,
-      startY: event.clientY,
-      origin: { x: current?.x ?? 0, y: current?.y ?? 0 },
-      box,
-      moved: false,
+    if (!hit) {
+      // Empty space: marquee (⇧ adds to the selection).
+      const base0 = event.shiftKey ? selected : []
+      if (!event.shiftKey) select([])
+      drag.current = { mode: "marquee", startX: event.clientX, startY: event.clientY, base: base0 }
+      return
     }
+    let items = selected
+    if (event.shiftKey) {
+      items = selected.some((item) => sameSelection(item, hit)) ? selected.filter((item) => !sameSelection(item, hit)) : [...selected, hit]
+      select(items)
+      if (!items.some((item) => sameSelection(item, hit))) return
+    } else if (!selected.some((item) => sameSelection(item, hit))) {
+      items = [hit]
+      select(items)
+    }
+    // Measured before copying: the copies land exactly on the originals and are not drawn yet.
+    const bounds = boundsOf(element, id, items)
+    if (!bounds) return
+    // ⌥/Alt-drag: leave the originals where they are and drag copies.
+    if (event.altKey) {
+      const copies = duplicate(element, id, items, 0)
+      if (copies.length) items = copies
+    }
+    drag.current = { mode: "move", items: startOf(element, id, items), startX: event.clientX, startY: event.clientY, bounds, moved: false }
   }
 
   const hoverFrame = useRef(0)
@@ -385,7 +652,7 @@ export function CanvasOverlay({
     const element = frame()
     if (!element) return
     if (!active) {
-      if (editing) return
+      if (editing || menu) return
       const { clientX, clientY } = event
       cancelAnimationFrame(hoverFrame.current)
       hoverFrame.current = requestAnimationFrame(() => {
@@ -396,6 +663,20 @@ export function CanvasOverlay({
     }
     const base = element.getBoundingClientRect()
     const unit = base.width / SLIDE_W
+    if (active.mode === "marquee") {
+      const area = {
+        l: Math.min(active.startX, event.clientX) - base.left,
+        t: Math.min(active.startY, event.clientY) - base.top,
+        r: Math.max(active.startX, event.clientX) - base.left,
+        b: Math.max(active.startY, event.clientY) - base.top,
+      }
+      if (area.r - area.l < 3 && area.b - area.t < 3) return
+      setMarquee(area)
+      const caught = marqueeItems(element, id, area)
+      const merged = [...active.base, ...caught.filter((item) => !active.base.some((other) => sameSelection(other, item)))]
+      setUi({ selected: merged })
+      return
+    }
     if (active.mode === "move") {
       let dx = event.clientX - active.startX
       let dy = event.clientY - active.startY
@@ -410,12 +691,10 @@ export function CanvasOverlay({
       }
       const found: Guides = { x: [], y: [] }
       if (!event.metaKey && !event.ctrlKey) {
-        const lines = snapLines(element, id, active.selection)
-        const box = active.box
-        const xs = [box.cx - box.w / 2, box.cx, box.cx + box.w / 2].map((value) => value + dx)
-        const ys = [box.cy - box.h / 2, box.cy, box.cy + box.h / 2].map((value) => value + dy)
-        const snapX = closest(xs, lines.x)
-        const snapY = closest(ys, lines.y)
+        const lines = snapLines(element, id, active.items.map((entry) => entry.item))
+        const b = active.bounds
+        const snapX = closest([b.l, (b.l + b.r) / 2, b.r].map((value) => value + dx), lines.x)
+        const snapY = closest([b.t, (b.t + b.b) / 2, b.b].map((value) => value + dy), lines.y)
         if (snapX) {
           dx += snapX.shift
           found.x = [snapX.line]
@@ -426,10 +705,7 @@ export function CanvasOverlay({
         }
       }
       setGuides(found)
-      const x = round(active.origin.x + dx / unit)
-      const y = round(active.origin.y + dy / unit)
-      if (active.selection.kind === "layer") updateLayer(id, active.selection.id, { x, y })
-      else updateNode(id, active.selection.path, active.tag, { x: x || undefined, y: y || undefined })
+      moveItems(element, id, active.items, dx / unit, dy / unit)
       return
     }
     if (active.mode === "rotate") {
@@ -460,7 +736,7 @@ export function CanvasOverlay({
     let w = start.w + hx * dxl
     let h = height + hy * dyl
     const corner = hx !== 0 && hy !== 0
-    if (corner && (keep || event.shiftKey || start.kind === "text")) {
+    if (corner && (keep !== event.shiftKey || start.kind === "text")) {
       const factor = Math.max(w / start.w, h / height)
       w = start.w * factor
       h = height * factor
@@ -482,109 +758,124 @@ export function CanvasOverlay({
     overlay.current?.releasePointerCapture?.(event.pointerId)
     drag.current = null
     setGuides({ x: [], y: [] })
+    setMarquee(null)
   }
 
-  /* -------------------------------------------------- keys, paste */
+  const onContextMenu = (event: ReactMouseEvent) => {
+    event.preventDefault()
+    const element = frame()
+    const hit = hitTest(element, id, event.clientX, event.clientY)
+    if (hit && !selected.some((item) => sameSelection(item, hit))) select([hit])
+    if (!hit && !event.shiftKey) select([])
+    setMenu({ x: event.clientX, y: event.clientY })
+  }
+
+  /* -------------------------------------------------- keys, clipboard */
 
   useEffect(() => {
+    let pasteFallback = 0
     const handle = (event: KeyboardEvent) => {
-      const { selection, editing } = canvasUi()
+      const { selected, editing } = canvasUi()
       if (editing || typingTarget(event.target)) return
       const mod = event.metaKey || event.ctrlKey
-      const key = event.key
+      const key = event.key.toLowerCase()
+      const element = frameOf(stage.current, id)
       const stop = () => {
         event.preventDefault()
         event.stopImmediatePropagation()
       }
-      if (mod && key.toLowerCase() === "z") {
+      if (mod && key === "z") {
         stop()
         if (event.shiftKey) redo(id)
         else undo(id)
         return
       }
-      if (mod && key.toLowerCase() === "y") {
+      if (mod && key === "y") return void (stop(), redo(id))
+      if (mod && key === "a") {
         stop()
-        redo(id)
+        select(canvasDoc(id).layers.map((layer) => ({ kind: "layer", id: layer.id }) as Selection))
         return
       }
-      if (key === "Escape") {
+      if (mod && key === "v") {
+        // The paste event does the work (it also carries pictures); this covers browsers that send none.
+        window.clearTimeout(pasteFallback)
+        pasteFallback = window.setTimeout(() => paste(id), 120)
+        event.stopImmediatePropagation()
+        return
+      }
+      if (event.key === "Escape") {
         stop()
-        if (selection) setUi({ selection: null })
+        setMenu(null)
+        if (selected.length) select([])
         else onExit()
         return
       }
       if (!mod && !event.altKey) {
-        if (key.toLowerCase() === "t") return void (stop(), insert(id, newText()))
-        if (key.toLowerCase() === "r") return void (stop(), insert(id, newShape(false)))
-        if (key.toLowerCase() === "o") return void (stop(), insert(id, newShape(true)))
-        if (key.toLowerCase() === "e") return void (stop(), onExit())
+        if (key === "t") return void (stop(), insert(id, newText()))
+        if (key === "r") return void (stop(), insert(id, newShape(false)))
+        if (key === "o") return void (stop(), insert(id, newShape(true)))
+        if (key === "e") return void (stop(), onExit())
       }
-      if (!selection) {
-        if (key === "Delete" || key === "Backspace") stop()
+      if (!selected.length) {
+        if (event.key === "Delete" || event.key === "Backspace") stop()
         return
       }
-      const doc = canvasDoc(id)
-      const tag = tagOf(selection)
-      if (key === "Enter") {
+      const primary = primaryOf(selected)!
+      if (mod && (key === "c" || key === "x")) {
         stop()
-        if (event.shiftKey && selection.kind === "node") {
-          const parent = selection.path.split(".").slice(0, -1).join(".")
-          if (parent) setUi({ selection: { kind: "node", path: parent } })
-        } else startText(selection)
+        copy(element, id, selected)
+        if (key === "x") removeItems(element, id, selected)
         return
       }
-      if (key === "Delete" || key === "Backspace") {
+      if (mod && key === "d") return void (stop(), duplicate(element, id, selected))
+      if (event.key === "Enter") {
         stop()
-        remember(id, true)
-        if (selection.kind === "layer") removeLayer(id, selection.id)
-        else updateNode(id, selection.path, tag, { hide: true })
-        setUi({ selection: null })
+        if (event.shiftKey && primary.kind === "node") {
+          const parent = primary.path.split(".").slice(0, -1).join(".")
+          if (parent) select([{ kind: "node", path: parent }])
+        } else if (selected.length === 1) {
+          const target = primary.kind === "node" ? elementOf(element, primary) : null
+          if (primary.kind === "node" && target && !isTextElement(target) && target.children.length) select([{ kind: "node", path: `${primary.path}.0` }])
+          else startText(primary)
+        }
         return
       }
-      if (key.startsWith("Arrow")) {
+      if (event.key === "Delete" || event.key === "Backspace") return void (stop(), removeItems(element, id, selected))
+      if (event.key.startsWith("Arrow")) {
         stop()
         const step = event.shiftKey ? 1 : 0.1
-        const dx = key === "ArrowLeft" ? -step : key === "ArrowRight" ? step : 0
-        const dy = key === "ArrowUp" ? -step : key === "ArrowDown" ? step : 0
+        const dx = event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0
+        const dy = event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0
         remember(id)
-        if (selection.kind === "layer") {
-          const layer = doc.layers.find((item) => item.id === selection.id)
-          if (layer) updateLayer(id, layer.id, { x: round(layer.x + dx), y: round(layer.y + dy) })
-        } else {
-          const edit = doc.nodes[selection.path]
-          updateNode(id, selection.path, tag, { x: round((edit?.x ?? 0) + dx) || undefined, y: round((edit?.y ?? 0) + dy) || undefined })
-        }
+        moveItems(element, id, startOf(element, id, selected), dx, dy)
         return
       }
-      if (selection.kind === "layer") {
-        if (mod && key.toLowerCase() === "d") {
-          stop()
-          const layer = doc.layers.find((item) => item.id === selection.id)
-          if (layer) insert(id, { ...layer, id: newLayerId(), x: round(layer.x + 2), y: round(layer.y + 2) })
-          setUi({ editing: null })
-          return
-        }
-        if (key === "]" || key === "[") {
-          stop()
-          remember(id, true)
-          moveLayer(id, selection.id, key === "]" ? 1 : -1)
-        }
+      if (event.key === "]" || event.key === "[") {
+        stop()
+        remember(id, true)
+        for (const item of selected)
+          if (item.kind === "layer") moveLayer(id, item.id, event.key === "]" ? (mod ? Infinity : 1) : mod ? -Infinity : -1)
       }
     }
-    const paste = (event: ClipboardEvent) => {
-      if (typingTarget(event.target)) return
-      const file = [...(event.clipboardData?.files ?? [])].find((item) => item.type.startsWith("image/"))
-      if (!file) return
+    const onPaste = (event: ClipboardEvent) => {
+      if (typingTarget(event.target) || canvasUi().editing) return
+      window.clearTimeout(pasteFallback)
       event.preventDefault()
-      placeImage(id, file, canvasUi().selection).catch((failure) => onError(errorText(failure, "Could not add that image.")))
+      const file = [...(event.clipboardData?.files ?? [])].find((item) => item.type.startsWith("image/"))
+      if (file) {
+        placeImage(id, file, primaryOf(canvasUi().selected)).catch((failure) => onError(errorText(failure, "Could not add that image.")))
+        return
+      }
+      paste(id)
     }
     window.addEventListener("keydown", handle, true)
-    window.addEventListener("paste", paste)
+    window.addEventListener("paste", onPaste)
     return () => {
+      window.clearTimeout(pasteFallback)
       window.removeEventListener("keydown", handle, true)
-      window.removeEventListener("paste", paste)
+      window.removeEventListener("paste", onPaste)
     }
-  }, [id, onExit, onError, startText, tagOf])
+  }, [id, onExit, onError, startText, stage])
 
   /* -------------------------------------------------- drop files */
 
@@ -596,8 +887,8 @@ export function CanvasOverlay({
     if (font) {
       uploadFont(font)
         .then((family) => {
-          const { selection } = canvasUi()
-          if (selection) applyFont(id, selection, tagOf(selection), family)
+          const element = frame()
+          for (const item of canvasUi().selected) applyFont(id, item, tagOf(element, item), family)
         })
         .catch((failure) => onError(errorText(failure, "Could not add that font.")))
       return
@@ -605,8 +896,7 @@ export function CanvasOverlay({
     const image = files.find((file) => file.type.startsWith("image/"))
     if (!image) return
     const target = hitTest(frame(), id, event.clientX, event.clientY)
-    const at = point(event)
-    placeImage(id, image, target, at).catch((failure) => onError(errorText(failure, "Could not add that image.")))
+    placeImage(id, image, target, point(event)).catch((failure) => onError(errorText(failure, "Could not add that image.")))
   }
 
   /* -------------------------------------------------- drawing */
@@ -615,11 +905,14 @@ export function CanvasOverlay({
   const overlayRect = overlay.current?.getBoundingClientRect()
   const frameRect = element?.getBoundingClientRect()
   const offset = overlayRect && frameRect ? { x: frameRect.left - overlayRect.left, y: frameRect.top - overlayRect.top } : { x: 0, y: 0 }
-  const selected = boxOf(element, id, selection)
-  const hovered = hover && !sameSelection(hover, selection) ? boxOf(element, id, hover) : null
-  const selectedLayer = selection?.kind === "layer" ? doc.layers.find((item) => item.id === selection.id) : undefined
+  const single = selected.length === 1 ? selected[0] : null
+  const singleBox = boxOf(element, id, single)
+  const boxes = selected.length > 1 ? selected.map((item) => boxOf(element, id, item)).filter((box): box is Box => Boolean(box)) : []
+  const group = selected.length > 1 ? boundsOf(element, id, selected) : null
+  const hovered = hover && !selected.some((item) => sameSelection(item, hover)) ? boxOf(element, id, hover) : null
+  const singleLayer = single?.kind === "layer" ? doc.layers.find((item) => item.id === single.id) : undefined
   const unit = frameRect ? frameRect.width / SLIDE_W : 1
-  const handles = selection?.kind === "layer" ? (selectedLayer?.kind === "text" ? HANDLES.filter(([hx]) => hx !== 0) : HANDLES) : HANDLES.filter(([hx, hy]) => hx && hy)
+  const handles = single?.kind === "layer" ? (singleLayer?.kind === "text" ? HANDLES.filter(([hx]) => hx !== 0) : HANDLES) : HANDLES.filter(([hx, hy]) => hx && hy)
 
   return (
     <div
@@ -632,6 +925,7 @@ export function CanvasOverlay({
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
       onPointerLeave={() => !drag.current && setHover(null)}
+      onContextMenu={onContextMenu}
       onDoubleClick={(event) => {
         const hit = hitTest(frame(), id, event.clientX, event.clientY)
         if (hit) startText(hit)
@@ -645,8 +939,21 @@ export function CanvasOverlay({
       onDrop={onDrop}
     >
       {hovered && <Outline box={hovered} offset={offset} thin />}
-      {selected && !editing && (
-        <Outline box={selected} offset={offset}>
+      {boxes.map((box, at) => (
+        <Outline key={at} box={box} offset={offset} thin />
+      ))}
+      {group && (
+        <div
+          className="pointer-events-none absolute border border-dashed"
+          style={{ borderColor: BLUE, left: offset.x + group.l - 3, top: offset.y + group.t - 3, width: group.r - group.l + 6, height: group.b - group.t + 6 }}
+        >
+          <span className="absolute left-0 top-[calc(100%+6px)] whitespace-nowrap rounded px-1.5 py-0.5 font-sans text-[10px] font-medium text-white" style={{ background: BLUE }}>
+            {selected.length} selected
+          </span>
+        </div>
+      )}
+      {singleBox && !editing && (
+        <Outline box={singleBox} offset={offset}>
           {handles.map(([hx, hy]) => (
             <span
               key={`${hx},${hy}`}
@@ -670,15 +977,21 @@ export function CanvasOverlay({
               <path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4h-4" />
             </svg>
           </span>
-          {selectedLayer && (
+          {singleLayer && (
             <span
               className="pointer-events-none absolute left-1/2 top-[calc(100%+38px)] -translate-x-1/2 whitespace-nowrap rounded px-1.5 py-0.5 font-sans text-[10px] font-medium tabular-nums text-white"
-              style={{ background: BLUE, rotate: `${-(selectedLayer.r || 0)}deg` }}
+              style={{ background: BLUE, rotate: `${-(singleLayer.r || 0)}deg` }}
             >
-              {Math.round(selected.w / unit * PX)} × {Math.round(selected.h / unit * PX)}
+              {Math.round((singleBox.w / unit) * PX)} × {Math.round((singleBox.h / unit) * PX)}
             </span>
           )}
         </Outline>
+      )}
+      {marquee && (
+        <div
+          className="pointer-events-none absolute border"
+          style={{ borderColor: BLUE, background: "rgba(13,153,255,0.08)", left: offset.x + marquee.l, top: offset.y + marquee.t, width: marquee.r - marquee.l, height: marquee.b - marquee.t }}
+        />
       )}
       {guides.x.map((x) => (
         <span key={`gx${x}`} className="pointer-events-none absolute inset-y-0 w-px" style={{ left: offset.x + x, background: GUIDE }} />
@@ -687,12 +1000,116 @@ export function CanvasOverlay({
         <span key={`gy${y}`} className="pointer-events-none absolute inset-x-0 h-px" style={{ top: offset.y + y, background: GUIDE }} />
       ))}
       {editing && <TextEditor key={JSON.stringify(editing)} slide={id} selection={editing} frame={element} offset={offset} />}
+      {menu && <ContextMenu at={menu} slide={id} frame={element} onClose={() => setMenu(null)} onText={startText} />}
       {dropping && (
         <div className="pointer-events-none absolute inset-2 flex items-center justify-center rounded-lg border-2 border-dashed border-[#0D99FF] bg-[#0D99FF]/10 font-sans text-sm font-semibold text-[#0D99FF]">
           Drop an image (or a font file)
         </div>
       )}
     </div>
+  )
+}
+
+/** Right-click menu on the canvas. */
+function ContextMenu({
+  at,
+  slide,
+  frame,
+  onClose,
+  onText,
+}: {
+  at: { x: number; y: number }
+  slide: string
+  frame: HTMLElement | null
+  onClose: () => void
+  onText: (selection: Selection) => void
+}) {
+  const { selected } = useCanvasUi()
+  const box = useRef<HTMLDivElement>(null)
+  // Fixed to the window, kept inside it (opens upward / leftward near an edge).
+  const [place, setPlace] = useState({ left: at.x, top: at.y, ready: false })
+  useLayoutEffect(() => {
+    const element = box.current
+    if (!element) return
+    const { width, height } = element.getBoundingClientRect()
+    const left = at.x + width + 8 > window.innerWidth ? Math.max(8, at.x - width) : at.x
+    const top = at.y + height + 8 > window.innerHeight ? Math.max(8, at.y - height) : at.y
+    setPlace({ left, top, ready: true })
+  }, [at.x, at.y])
+  useEffect(() => {
+    const close = (event: PointerEvent) => {
+      if (!box.current?.contains(event.target as Node)) onClose()
+    }
+    const leave = () => onClose()
+    window.addEventListener("pointerdown", close, true)
+    window.addEventListener("resize", leave)
+    window.addEventListener("blur", leave)
+    return () => {
+      window.removeEventListener("pointerdown", close, true)
+      window.removeEventListener("resize", leave)
+      window.removeEventListener("blur", leave)
+    }
+  }, [onClose])
+  const primary = primaryOf(selected)
+  const layersOnly = selected.length > 0 && selected.every((item) => item.kind === "layer")
+  const textual = selected.length === 1 && primary && (primary.kind === "layer" ? canvasDoc(slide).layers.find((item) => item.id === primary.id)?.kind === "text" : Boolean(elementOf(frame, primary) && isTextElement(elementOf(frame, primary)!)))
+  const nodeEdited = selected.some((item) => item.kind === "node" && canvasDoc(slide).nodes[item.path])
+  const clip = readClipboard()
+  const run = (task: () => void) => () => {
+    task()
+    onClose()
+  }
+  type Item = { label: string; keys?: string; run: () => void; off?: boolean; danger?: boolean } | "line"
+  const items: Item[] = [
+    ...(textual ? ([{ label: "Edit text", keys: "↵", run: run(() => primary && onText(primary)) }, "line"] as Item[]) : []),
+    { label: "Copy", keys: "⌘C", run: run(() => copy(frame, slide, selected)), off: !selected.length },
+    { label: "Cut", keys: "⌘X", run: run(() => (copy(frame, slide, selected), removeItems(frame, slide, selected))), off: !selected.length },
+    { label: "Paste", keys: "⌘V", run: run(() => paste(slide)), off: !clip?.layers.length },
+    { label: "Duplicate", keys: "⌘D", run: run(() => duplicate(frame, slide, selected)), off: !selected.length },
+    "line",
+    { label: "Bring to front", keys: "⌘]", run: run(() => (remember(slide, true), selected.forEach((item) => item.kind === "layer" && moveLayer(slide, item.id, Infinity)))), off: !layersOnly },
+    { label: "Bring forward", keys: "]", run: run(() => (remember(slide, true), selected.forEach((item) => item.kind === "layer" && moveLayer(slide, item.id, 1)))), off: !layersOnly },
+    { label: "Send backward", keys: "[", run: run(() => (remember(slide, true), selected.forEach((item) => item.kind === "layer" && moveLayer(slide, item.id, -1)))), off: !layersOnly },
+    { label: "Send to back", keys: "⌘[", run: run(() => (remember(slide, true), selected.forEach((item) => item.kind === "layer" && moveLayer(slide, item.id, -Infinity)))), off: !layersOnly },
+    "line",
+    ...(primary?.kind === "node" && primary.path.includes(".")
+      ? ([{ label: "Select group", keys: "⇧↵", run: run(() => select([{ kind: "node", path: parentOf(primary.path) }])) }] as Item[])
+      : []),
+    { label: "Select all added", keys: "⌘A", run: run(() => select(canvasDoc(slide).layers.map((layer) => ({ kind: "layer", id: layer.id }) as Selection))), off: !canvasDoc(slide).layers.length },
+    ...(nodeEdited
+      ? ([{ label: "Back to original", run: run(() => (remember(slide, true), selected.forEach((item) => item.kind === "node" && resetNode(slide, item.path)))) }] as Item[])
+      : []),
+    { label: selected.length && selected.every((item) => item.kind === "node") ? "Hide" : "Delete", keys: "⌫", run: run(() => removeItems(frame, slide, selected)), off: !selected.length, danger: true },
+  ]
+  return createPortal(
+    <div
+      ref={box}
+      role="menu"
+      onPointerDown={(event) => event.stopPropagation()}
+      onContextMenu={(event) => event.preventDefault()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      className="fixed z-[200] min-w-[200px] rounded-lg border border-white/10 bg-[#2C2C2C] py-1 font-sans text-[12px] text-[#E6E6E6] shadow-[0_12px_40px_rgba(0,0,0,0.45)]"
+      style={{ left: place.left, top: place.top, visibility: place.ready ? undefined : "hidden" }}
+    >
+      {items.map((item, index) =>
+        item === "line" ? (
+          <div key={`line-${index}`} className="my-1 h-px bg-white/10" />
+        ) : (
+          <button
+            key={item.label}
+            type="button"
+            role="menuitem"
+            disabled={item.off}
+            onClick={item.run}
+            className={`flex w-full items-center justify-between gap-6 px-3 py-1.5 text-left hover:bg-[#0D99FF] hover:text-white disabled:pointer-events-none disabled:opacity-35 ${item.danger ? "text-[#FF8A75]" : ""}`}
+          >
+            {item.label}
+            {item.keys && <span className="text-[11px] text-[#9A9A9A]">{item.keys}</span>}
+          </button>
+        ),
+      )}
+    </div>,
+    document.body,
   )
 }
 
@@ -714,18 +1131,19 @@ function Outline({ box, offset, thin = false, children }: { box: Box; offset: { 
   )
 }
 
-/** Lines a moving box snaps to: the slide's edges and middle, and every other layer. */
-function snapLines(frame: HTMLElement, slide: string, moving: Selection) {
+/** Lines a moving selection snaps to: the slide's edges and middle, and every other added element. */
+function snapLines(frame: HTMLElement, slide: string, moving: Selection[]) {
   const width = frame.clientWidth
   const height = frame.clientHeight
   const x = [0, width / 2, width]
   const y = [0, height / 2, height]
   for (const layer of canvasDoc(slide).layers) {
-    if (moving.kind === "layer" && moving.id === layer.id) continue
+    if (moving.some((item) => item.kind === "layer" && item.id === layer.id)) continue
     const box = boxOf(frame, slide, { kind: "layer", id: layer.id })
     if (!box) continue
-    x.push(box.cx - box.w / 2, box.cx, box.cx + box.w / 2)
-    y.push(box.cy - box.h / 2, box.cy, box.cy + box.h / 2)
+    const rect = rectOf(box)
+    x.push(rect.l, (rect.l + rect.r) / 2, rect.r)
+    y.push(rect.t, (rect.t + rect.b) / 2, rect.b)
   }
   return { x, y }
 }
@@ -739,8 +1157,6 @@ function closest(edges: number[], lines: number[]) {
     }
   return best
 }
-
-/* ------------------------------------------------------------ typing over text */
 
 function TextEditor({ slide, selection, frame, offset }: { slide: string; selection: Selection; frame: HTMLElement | null; offset: { x: number; y: number } }) {
   const area = useRef<HTMLTextAreaElement>(null)
@@ -817,7 +1233,7 @@ function TextEditor({ slide, selection, frame, offset }: { slide: string; select
         updateNode(slide, selection.path, tag, { text })
       }
     }
-    setUi({ editing: null, selection })
+    setUi({ editing: null, selected: [selection] })
   }
 
   if (!style) return null
@@ -1064,16 +1480,6 @@ function ColorField({ value, onChange }: { value: string; onChange: (value: stri
   )
 }
 
-const rgbToHex = (color: string) => {
-  const match = color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/)
-  if (!match) return color.startsWith("#") ? color : "#141414"
-  return `#${match
-    .slice(1, 4)
-    .map((part) => Number(part).toString(16).padStart(2, "0"))
-    .join("")}`.toUpperCase()
-}
-const firstFamily = (stack: string) => stack.split(",")[0]?.replace(/["']/g, "").trim() || "Inter"
-
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="border-b border-white/10 px-4 py-3.5">
@@ -1083,13 +1489,60 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
+
+const ALIGNS: { how: Align; title: string; path: string }[] = [
+  { how: "left", title: "Align left", path: "M4 3v18M8 7h10M8 14h6" },
+  { how: "center", title: "Align centre", path: "M12 3v18M6 7h12M8 14h8" },
+  { how: "right", title: "Align right", path: "M20 3v18M6 7h10M10 14h6" },
+  { how: "top", title: "Align top", path: "M3 4h18M7 8v10M14 8v6" },
+  { how: "middle", title: "Align middle", path: "M3 12h18M7 6v12M14 8v8" },
+  { how: "bottom", title: "Align bottom", path: "M3 20h18M7 6v10M14 10v6" },
+]
+
+function AlignBar({ onAlign, scope }: { onAlign: (how: Align) => void; scope: string }) {
+  return (
+    <div className="flex rounded-md border border-white/10 bg-[#111111] p-0.5" role="group" aria-label={`Align ${scope}`}>
+      {ALIGNS.map((item) => (
+        <button
+          key={item.how}
+          type="button"
+          title={`${item.title} (${scope})`}
+          aria-label={`${item.title} (${scope})`}
+          onClick={() => onAlign(item.how)}
+          className="flex flex-1 items-center justify-center rounded py-1 text-[#BDBDBD] hover:bg-[#2C2C2C] hover:text-white"
+        >
+          <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <path d={item.path} />
+          </svg>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+const layerName = (item: Layer) =>
+  item.kind === "text"
+    ? `“${(item.text || "Text").replace(/\s+/g, " ").slice(0, 28)}”`
+    : item.kind === "image"
+      ? item.image
+        ? "Image"
+        : `Placeholder · ${item.label || "Image"}`
+      : item.kind === "clone"
+        ? `Copy · ${item.tag === "img" ? "image" : item.tag === "svg" ? "icon" : "element"}`
+        : item.ellipse
+          ? "Ellipse"
+          : "Rectangle"
+
+const layerGlyph = (item: Layer) => (item.kind === "text" ? "T" : item.kind === "image" ? "▣" : item.kind === "clone" ? "⧉" : item.ellipse ? "○" : "□")
+
 export function CanvasPanel({ slide, stage, onExit }: { slide: Slide; stage: RefObject<HTMLDivElement | null>; onExit: () => void }) {
   const id = slide.id
   const doc = useCanvasDoc(id)
   const store = useCanvas()
-  const { selection } = useCanvasUi()
+  const { selected } = useCanvasUi()
   const [error, setError] = useState("")
   const [confirmReset, setConfirmReset] = useState(false)
+  const [, rerender] = useState(0)
   const imageInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => setConfirmReset(false), [id])
@@ -1098,18 +1551,30 @@ export function CanvasPanel({ slide, stage, onExit }: { slide: Slide; stage: Ref
     const timer = window.setTimeout(() => setError(""), 6000)
     return () => window.clearTimeout(timer)
   }, [error])
+  // The clipboard can change in another tab: keep "Paste" current.
+  useEffect(() => {
+    const update = () => rerender((value) => value + 1)
+    window.addEventListener("storage", update)
+    window.addEventListener("focus", update)
+    return () => {
+      window.removeEventListener("storage", update)
+      window.removeEventListener("focus", update)
+    }
+  }, [])
 
   const frame = frameOf(stage.current, id)
-  const root = rootOf(frame)
-  const layer = selection?.kind === "layer" ? doc.layers.find((item) => item.id === selection.id) : undefined
-  const element = selection?.kind === "node" && root ? nodeAt(root, selection.path) : null
+  const single = selected.length === 1 ? selected[0] : null
+  const many = selected.length > 1
+  const layer = single?.kind === "layer" ? doc.layers.find((item) => item.id === single.id) : undefined
+  const element = single?.kind === "node" ? elementOf(frame, single) : null
   const tag = element?.tagName.toLowerCase() ?? ""
-  const edit: NodeEdit | undefined = selection?.kind === "node" ? doc.nodes[selection.path] : undefined
+  const edit: NodeEdit | undefined = single?.kind === "node" ? doc.nodes[single.path] : undefined
   const computed = element ? getComputedStyle(element) : null
   const textual = layer?.kind === "text" || Boolean(element && isTextElement(element))
   const image = layer?.kind === "image" || element instanceof HTMLImageElement
   const hidden = Object.values(doc.nodes).filter((item) => item.hide).length
   const changes = doc.layers.length + Object.keys(doc.nodes).length
+  const clip = readClipboard()
   const unitToPx = (value: number) => value * PX
   const pxToUnit = (value: number) => value / PX
 
@@ -1119,21 +1584,42 @@ export function CanvasPanel({ slide, stage, onExit }: { slide: Slide; stage: Ref
     updateLayer(id, layer.id, patch)
   }
   const setNode = (patch: Partial<NodeEdit>) => {
-    if (selection?.kind !== "node" || !tag) return
+    if (single?.kind !== "node" || !tag) return
     remember(id)
-    updateNode(id, selection.path, tag, patch)
+    updateNode(id, single.path, tag, patch)
   }
   const set = (patch: Partial<Layer> & Partial<NodeEdit>) => (layer ? setLayer(patch) : setNode(patch))
 
   const uploadInto = (file: File | undefined) => {
-    if (!file || !selection) return
-    placeImage(id, file, selection).catch((failure) => setError(errorText(failure, "Could not add that image.")))
+    if (!file || !single) return
+    placeImage(id, file, single).catch((failure) => setError(errorText(failure, "Could not add that image.")))
   }
 
   const font = layer ? layer.font || "Funnel Sans" : edit?.font || (computed ? firstFamily(computed.fontFamily) : "Inter")
   const size = layer ? layer.size ?? 3 : edit?.size ?? (computed && frame ? parseFloat(computed.fontSize) / (frame.clientWidth / SLIDE_W) : 2)
   const weight = layer ? layer.weight ?? 500 : edit?.weight ?? (computed ? Number(computed.fontWeight) || 400 : 400)
   const color = layer ? layer.color ?? "#141414" : edit?.color ?? (computed ? rgbToHex(computed.color) : "#141414")
+  const onlyLayers = selected.length > 0 && selected.every((item) => item.kind === "layer")
+  const onlyNodes = selected.length > 0 && selected.every((item) => item.kind === "node")
+
+  const actions = (
+    <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+      <button type="button" className={pill} onClick={() => duplicate(frame, id, selected)} title="Duplicate (⌘D, or ⌥-drag)">
+        Duplicate
+      </button>
+      <button type="button" className={pill} onClick={() => (copy(frame, id, selected), rerender((value) => value + 1))} title="Copy (⌘C). Paste on any slide with ⌘V">
+        Copy
+      </button>
+      <button
+        type="button"
+        className={`${pill} hover:border-[#F24822] hover:text-[#F24822]`}
+        onClick={() => removeItems(frame, id, selected)}
+        title={onlyNodes ? "Hide (Delete). Bring it back from Slide → Show hidden." : "Delete"}
+      >
+        {onlyNodes ? "Hide" : "Delete"}
+      </button>
+    </div>
+  )
 
   return (
     <aside
@@ -1180,13 +1666,19 @@ export function CanvasPanel({ slide, stage, onExit }: { slide: Slide; stage: Ref
               <span className="size-3 rounded-[2px] border border-current" /> Shape
             </button>
           </div>
+          {clip?.layers.length ? (
+            <button type="button" className={`${pill} mt-1.5 w-full`} onClick={() => paste(id)} title="Paste (⌘V)">
+              Paste {clip.layers.length} element{clip.layers.length === 1 ? "" : "s"}
+              {clip.from !== id && <span className="text-[#7E7E7E]">from another slide</span>}
+            </button>
+          ) : null}
           <p className="mt-2 text-[11px] leading-relaxed text-[#7E7E7E]">Image adds a placeholder. Drop a photo on the slide or paste one (⌘V) to fill it.</p>
         </Section>
 
-        {!selection && (
+        {selected.length === 0 && (
           <Section title="Slide">
             <p className="text-[12px] leading-relaxed text-[#A3A3A3]">
-              Click anything on the slide to move, resize or restyle it. Double-click text to type. Drop a font file to add it for everyone.
+              Click anything on the slide to move, resize or restyle it. ⇧-click or drag across empty space to select several. Double-click text to type. Right-click for more.
             </p>
             <div className="mt-3 flex flex-wrap gap-1.5">
               {hidden > 0 && (
@@ -1225,9 +1717,44 @@ export function CanvasPanel({ slide, stage, onExit }: { slide: Slide; stage: Ref
           </Section>
         )}
 
-        {selection && (
+        {many && (
+          <Section title={`${selected.length} selected`}>
+            <span className={label}>Align to each other</span>
+            <AlignBar scope="selection" onAlign={(how) => align(frame, id, selected, how)} />
+            {actions}
+            {onlyLayers && (
+              <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                <button type="button" className={pill} onClick={() => (remember(id, true), selected.forEach((item) => item.kind === "layer" && moveLayer(id, item.id, Infinity)))}>
+                  To front
+                </button>
+                <button type="button" className={pill} onClick={() => (remember(id, true), selected.forEach((item) => item.kind === "layer" && moveLayer(id, item.id, -Infinity)))}>
+                  To back
+                </button>
+              </div>
+            )}
+            <p className="mt-2 text-[11px] leading-relaxed text-[#7E7E7E]">Drag any of them to move all. Arrows nudge, ⌘C / ⌘V copy them to another slide.</p>
+          </Section>
+        )}
+
+        {single && (
           <>
-            <Section title={layer ? (layer.kind === "text" ? "Text box" : layer.kind === "image" ? (layer.image ? "Image" : "Image placeholder") : layer.ellipse ? "Ellipse" : "Rectangle") : describe(element)}>
+            <Section
+              title={
+                layer
+                  ? layer.kind === "text"
+                    ? "Text box"
+                    : layer.kind === "image"
+                      ? layer.image
+                        ? "Image"
+                        : "Image placeholder"
+                      : layer.kind === "clone"
+                        ? "Copy of a slide element"
+                        : layer.ellipse
+                          ? "Ellipse"
+                          : "Rectangle"
+                  : describe(element)
+              }
+            >
               {layer ? (
                 <div className="grid grid-cols-2 gap-1.5">
                   <NumberField name="X" value={unitToPx(layer.x)} onChange={(value) => setLayer({ x: round(pxToUnit(value)) })} />
@@ -1245,15 +1772,19 @@ export function CanvasPanel({ slide, stage, onExit }: { slide: Slide; stage: Ref
                   <NumberField name="Rotate" value={edit?.r ?? 0} onChange={(value) => setNode({ r: clamp(value, -180, 180) || undefined })} suffix="°" />
                 </div>
               )}
-              {selection.kind === "node" && (
+              <div className="mt-2.5">
+                <span className={label}>Align on the slide</span>
+                <AlignBar scope="slide" onAlign={(how) => align(frame, id, selected, how)} />
+              </div>
+              {single.kind === "node" && (
                 <div className="mt-2 flex flex-wrap gap-1.5">
-                  {selection.path.includes(".") && (
-                    <button type="button" className={pill} onClick={() => setUi({ selection: { kind: "node", path: selection.path.split(".").slice(0, -1).join(".") } })} title="Select the group around it (⇧Enter)">
+                  {single.path.includes(".") && (
+                    <button type="button" className={pill} onClick={() => select([{ kind: "node", path: single.path.split(".").slice(0, -1).join(".") }])} title="Select the group around it (⇧Enter)">
                       Select group
                     </button>
                   )}
                   {element && element.children.length > 0 && !isTextElement(element) && (
-                    <button type="button" className={pill} onClick={() => setUi({ selection: { kind: "node", path: `${selection.path}.0` } })} title="Select inside (Enter)">
+                    <button type="button" className={pill} onClick={() => select([{ kind: "node", path: `${single.path}.0` }])} title="Select inside (Enter)">
                       Select inside
                     </button>
                   )}
@@ -1264,7 +1795,7 @@ export function CanvasPanel({ slide, stage, onExit }: { slide: Slide; stage: Ref
             {textual && (
               <Section title="Text">
                 <div className="space-y-2.5">
-                  <FontPicker value={font} onError={setError} onPick={(family) => applyFont(id, selection, tag, family)} />
+                  <FontPicker value={font} onError={setError} onPick={(family) => applyFont(id, single, tag, family)} />
                   <div className="grid grid-cols-[1fr_1.3fr] gap-1.5">
                     <NumberField name="Size" value={Math.round(size * PX)} onChange={(value) => set({ size: round(clamp(value, 6, 400) / PX, 3) })} suffix="px" />
                     <select
@@ -1282,17 +1813,17 @@ export function CanvasPanel({ slide, stage, onExit }: { slide: Slide; stage: Ref
                   </div>
                   {layer && (
                     <div className="grid grid-cols-[auto_1fr] items-center gap-1.5">
-                      <div className="flex rounded-md border border-white/10 bg-[#111111] p-0.5" role="radiogroup" aria-label="Align">
-                        {(["left", "center", "right"] as const).map((align) => (
+                      <div className="flex rounded-md border border-white/10 bg-[#111111] p-0.5" role="radiogroup" aria-label="Text align">
+                        {(["left", "center", "right"] as const).map((side) => (
                           <button
-                            key={align}
+                            key={side}
                             type="button"
                             role="radio"
-                            aria-checked={(layer.align ?? "left") === align}
-                            onClick={() => setLayer({ align })}
-                            className={`rounded px-2 py-1 text-[11px] ${(layer.align ?? "left") === align ? "bg-[#2C2C2C] text-white" : "text-[#8A8A8A] hover:text-white"}`}
+                            aria-checked={(layer.align ?? "left") === side}
+                            onClick={() => setLayer({ align: side })}
+                            className={`rounded px-2 py-1 text-[11px] ${(layer.align ?? "left") === side ? "bg-[#2C2C2C] text-white" : "text-[#8A8A8A] hover:text-white"}`}
                           >
-                            {align === "left" ? "Left" : align === "center" ? "Center" : "Right"}
+                            {side === "left" ? "Left" : side === "center" ? "Center" : "Right"}
                           </button>
                         ))}
                       </div>
@@ -1303,7 +1834,7 @@ export function CanvasPanel({ slide, stage, onExit }: { slide: Slide; stage: Ref
                     <span className={label}>Colour</span>
                     <ColorField value={color} onChange={(value) => set({ color: value })} />
                   </div>
-                  <button type="button" className={`${pill} w-full`} onClick={() => setUi({ editing: selection })}>
+                  <button type="button" className={`${pill} w-full`} onClick={() => setUi({ selected: [single], editing: single })}>
                     <Icon name="edit" className="size-3.5" /> Edit text
                   </button>
                 </div>
@@ -1327,7 +1858,16 @@ export function CanvasPanel({ slide, stage, onExit }: { slide: Slide; stage: Ref
                     </button>
                   )}
                 </div>
-                <input ref={imageInput} type="file" accept="image/*" className="sr-only" onChange={(event) => { uploadInto(event.target.files?.[0]); event.target.value = "" }} />
+                <input
+                  ref={imageInput}
+                  type="file"
+                  accept="image/*"
+                  className="sr-only"
+                  onChange={(event) => {
+                    uploadInto(event.target.files?.[0])
+                    event.target.value = ""
+                  }}
+                />
                 {layer && (
                   <div className="mt-2.5 space-y-2">
                     <div className="flex rounded-md border border-white/10 bg-[#111111] p-0.5" role="radiogroup" aria-label="Fit">
@@ -1374,44 +1914,31 @@ export function CanvasPanel({ slide, stage, onExit }: { slide: Slide; stage: Ref
             )}
 
             <Section title="Arrange">
-              <div className="flex flex-wrap gap-1.5">
-                {layer && (
-                  <>
-                    <button type="button" className={pill} onClick={() => (remember(id, true), moveLayer(id, layer.id, 1))} title="Bring forward (])">
-                      Forward
-                    </button>
-                    <button type="button" className={pill} onClick={() => (remember(id, true), moveLayer(id, layer.id, -1))} title="Send backward ([)">
-                      Backward
-                    </button>
-                    <button
-                      type="button"
-                      className={pill}
-                      onClick={() => {
-                        remember(id, true)
-                        const copy = { ...layer, id: newLayerId(), x: round(layer.x + 2), y: round(layer.y + 2) }
-                        addLayer(id, copy)
-                        setUi({ selection: { kind: "layer", id: copy.id } })
-                      }}
-                      title="Duplicate (⌘D)"
-                    >
-                      Duplicate
-                    </button>
-                    <button type="button" className={`${pill} hover:border-[#F24822] hover:text-[#F24822]`} onClick={() => (remember(id, true), removeLayer(id, layer.id), setUi({ selection: null }))} title="Delete">
-                      Delete
-                    </button>
-                  </>
-                )}
-                {selection.kind === "node" && (
-                  <>
-                    <button type="button" className={pill} onClick={() => (remember(id, true), updateNode(id, selection.path, tag, { hide: true }), setUi({ selection: null }))} title="Hide it (Delete). Bring it back from Slide → Show hidden.">
-                      Hide
-                    </button>
-                    <button type="button" className={pill} disabled={!edit} onClick={() => (remember(id, true), resetNode(id, selection.path))} title="Undo every canvas edit on this element">
-                      <Icon name="reset" className="size-3.5" /> Original
-                    </button>
-                  </>
-                )}
-              </div>
+              {layer && (
+                <div className="grid grid-cols-4 gap-1.5">
+                  <button type="button" className={pill} onClick={() => (remember(id, true), moveLayer(id, layer.id, Infinity))} title="Bring to front (⌘])">
+                    Front
+                  </button>
+                  <button type="button" className={pill} onClick={() => (remember(id, true), moveLayer(id, layer.id, 1))} title="Bring forward (])">
+                    Up
+                  </button>
+                  <button type="button" className={pill} onClick={() => (remember(id, true), moveLayer(id, layer.id, -1))} title="Send backward ([)">
+                    Down
+                  </button>
+                  <button type="button" className={pill} onClick={() => (remember(id, true), moveLayer(id, layer.id, -Infinity))} title="Send to back (⌘[)">
+                    Back
+                  </button>
+                </div>
+              )}
+              {actions}
+              {single.kind === "node" && (
+                <button type="button" className={`${pill} mt-1.5 w-full`} disabled={!edit} onClick={() => (remember(id, true), resetNode(id, single.path))} title="Undo every canvas edit on this element">
+                  <Icon name="reset" className="size-3.5" /> Back to original
+                </button>
+              )}
+              {single.kind === "node" && !textual && (
+                <p className="mt-2 text-[11px] leading-relaxed text-[#7E7E7E]">Copies of the slide’s own pictures, icons and groups stay live: they follow the original’s design.</p>
+              )}
             </Section>
           </>
         )}
@@ -1420,37 +1947,35 @@ export function CanvasPanel({ slide, stage, onExit }: { slide: Slide; stage: Ref
           <Section title="Added on this slide">
             <ul className="-mx-1 space-y-0.5">
               {[...doc.layers].reverse().map((item) => {
-                const active = selection?.kind === "layer" && selection.id === item.id
-                const name =
-                  item.kind === "text"
-                    ? `“${(item.text || "Text").replace(/\s+/g, " ").slice(0, 28)}”`
-                    : item.kind === "image"
-                      ? item.image
-                        ? "Image"
-                        : `Placeholder · ${item.label || "Image"}`
-                      : item.ellipse
-                        ? "Ellipse"
-                        : "Rectangle"
+                const active = selected.some((entry) => entry.kind === "layer" && entry.id === item.id)
                 return (
                   <li key={item.id}>
                     <button
                       type="button"
-                      onClick={() => setUi({ selection: { kind: "layer", id: item.id }, editing: null })}
+                      onClick={(event) => {
+                        const entry: Selection = { kind: "layer", id: item.id }
+                        if (!event.shiftKey && !event.metaKey && !event.ctrlKey) return select([entry])
+                        select(active ? selected.filter((other) => !sameSelection(other, entry)) : [...selected, entry])
+                      }}
                       className={`flex w-full items-center gap-2 rounded px-1.5 py-1 text-left text-[12px] ${active ? "bg-[#0D99FF]/20 text-white" : "text-[#BDBDBD] hover:bg-white/5 hover:text-white"}`}
                     >
-                      <span className="w-3 text-center text-[11px] text-[#7E7E7E]">{item.kind === "text" ? "T" : item.kind === "image" ? "▣" : item.ellipse ? "○" : "□"}</span>
-                      <span className="truncate">{name}</span>
+                      <span className="w-3 text-center text-[11px] text-[#7E7E7E]">{layerGlyph(item)}</span>
+                      <span className="truncate">{layerName(item)}</span>
                     </button>
                   </li>
                 )
               })}
             </ul>
+            <p className="mt-1.5 text-[11px] text-[#7E7E7E]">⇧-click to select several.</p>
           </Section>
         )}
 
         <section className="px-4 py-3.5 text-[11px] leading-relaxed text-[#7E7E7E]">
           <p>
-            <kbd className="text-[#BDBDBD]">T</kbd> text · <kbd className="text-[#BDBDBD]">R</kbd> rectangle · <kbd className="text-[#BDBDBD]">O</kbd> ellipse · arrows nudge (⇧ ×10) · ⌘D duplicate · ⌘Z undo · ⇧ while moving: straight · ⌘ while moving: no snapping · Esc deselect / done.
+            <kbd className="text-[#BDBDBD]">⌘C</kbd> copy · <kbd className="text-[#BDBDBD]">⌘V</kbd> paste (any slide) · <kbd className="text-[#BDBDBD]">⌘D</kbd> duplicate ·{" "}
+            <kbd className="text-[#BDBDBD]">⌥ drag</kbd> drag a copy · <kbd className="text-[#BDBDBD]">⌘X</kbd> cut · <kbd className="text-[#BDBDBD]">⌘A</kbd> select added ·{" "}
+            <kbd className="text-[#BDBDBD]">⇧ click</kbd> multi-select · <kbd className="text-[#BDBDBD]">T R O</kbd> text, rectangle, ellipse · arrows nudge (⇧ ×10) · ⌘Z undo · ⇧ while moving:
+            straight · ⌘ while moving: no snapping · right-click: menu · Esc deselect / done.
           </p>
           <p className="mt-2">The slide underneath stays as it was designed; edits sit on top and can be reset any time.</p>
         </section>
@@ -1467,6 +1992,5 @@ export function CanvasPanel({ slide, stage, onExit }: { slide: Slide; stage: Ref
 /** Leaving edit mode: save what is pending and clear the selection. */
 export function leaveCanvas() {
   flushCanvas()
-  setUi({ selection: null, editing: null })
+  setUi({ selected: [], editing: null })
 }
-

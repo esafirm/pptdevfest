@@ -37,43 +37,16 @@ const place = ({ x, y, w, h }: Place): CSSProperties => ({
 
 /* ----------------------------------------------------------------- canvas */
 
-function ToolIcon({ name }: { name: string }) {
-  const paths: Record<string, ReactNode> = {
-    move: <path d="M6 4v14l4-3.6 2.6 5.6 2.2-1-2.6-5.5H18Z" />,
-    frame: <path d="M8 3v18M16 3v18M3 8h18M3 16h18" />,
-    rect: <rect x="5" y="5" width="14" height="14" rx="1" />,
-    pen: <path d="M12 3 6 13l6 8 6-8Zm0 0v8m-1.2 1.2h2.4" />,
-    text: <path d="M5 5h14M12 5v14M9 19h6" />,
-    comment: <path d="M5 5h14v10H10l-4 4v-4H5Z" />,
-  }
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      className="size-[1.25cqw]"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinejoin="round"
-      strokeLinecap="round"
-      aria-hidden="true"
-    >
-      {paths[name]}
-    </svg>
-  )
-}
-
 const floating =
   "rounded-[0.6cqw] bg-white shadow-[0_0.08cqw_0.5cqw_rgba(0,0,0,0.12),0_0_0_0.05cqw_rgba(0,0,0,0.06)]"
 
 /** `page` names the canvas page for readers of the source; it is not drawn. */
 export function Canvas({
-  toolbar = true,
   zoom = true,
   style,
   children,
 }: {
   page: string
-  toolbar?: boolean
   zoom?: boolean
   style?: CSSProperties
   children: ReactNode
@@ -89,22 +62,6 @@ export function Canvas({
           className={`absolute right-[1.2cqw] top-[1.2cqw] z-20 px-[0.8cqw] py-[0.55cqw] text-[0.72cqw] text-[#555] ${floating}`}
         >
           100%
-        </div>
-      )}
-      {toolbar && (
-        <div
-          className={`absolute bottom-[1.2cqw] left-1/2 z-20 flex -translate-x-1/2 gap-[0.2cqw] p-[0.3cqw] ${floating}`}
-        >
-          {["move", "frame", "rect", "pen", "text", "comment"].map((tool, at) => (
-            <span
-              key={tool}
-              className={`flex size-[2.1cqw] items-center justify-center rounded-[0.35cqw] ${
-                at === 0 ? "bg-[#0D99FF] text-white" : "text-[#1E1E1E]"
-              }`}
-            >
-              <ToolIcon name={tool} />
-            </span>
-          ))}
         </div>
       )}
     </div>
@@ -325,25 +282,52 @@ export function Cursor({
 const TOKEN =
   /(\/\/.*$|\/\*.*?\*\/)|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`)|(<\/?[A-Za-z][\w.]*|\/?>)|\b(import|export|from|return|default|if|else|await|async)\b|\b(const|let|var|function|new|type|interface|true|false|null|undefined)\b|\b(\d+(?:\.\d+)?)\b|\b([A-Za-z_$][\w$]*)(?=\()|\b([A-Za-z_$][\w$-]*)(?=\??\s*[:=](?![=]))|\b([A-Za-z_$][\w$]*)\b/g
 
-/** Tiny TS/JSX/JSON highlighter using the default dark editor palette. */
-export function highlight(line: string): ReactNode[] {
+type Syntax = {
+  text: string
+  comment: string
+  string: string
+  key: string
+  component: string
+  tag: string
+  control: string
+  storage: string
+  num: string
+  fn: string
+  prop: string
+}
+/** VS Code's default dark theme. */
+const VSCODE: Syntax = {
+  text: C.text,
+  comment: "#6A9955",
+  string: "#CE9178",
+  key: "#9CDCFE",
+  component: "#4EC9B0",
+  tag: "#808080",
+  control: "#C586C0",
+  storage: "#569CD6",
+  num: "#B5CEA8",
+  fn: "#DCDCAA",
+  prop: "#9CDCFE",
+}
+
+/** Tiny TS/JSX/JSON highlighter (VS Code's default dark palette unless told otherwise). */
+export function highlight(line: string, syntax: Syntax = VSCODE): ReactNode[] {
   const out: ReactNode[] = []
   let last = 0
   for (const match of line.matchAll(TOKEN)) {
     const at = match.index ?? 0
     if (at > last) out.push(line.slice(last, at))
     const [text, comment, string, tag, control, storage, num, fn, prop, ident] = match
-    let color = C.text
-    if (comment) color = "#6A9955"
-    else if (string)
-      color = /^\s*:/.test(line.slice(at + text.length)) ? "#9CDCFE" : "#CE9178"
-    else if (tag) color = /^<\/?[A-Z]/.test(text) ? "#4EC9B0" : "#808080"
-    else if (control) color = "#C586C0"
-    else if (storage) color = "#569CD6"
-    else if (num) color = "#B5CEA8"
-    else if (fn) color = "#DCDCAA"
-    else if (prop) color = "#9CDCFE"
-    else if (ident) color = /^[A-Z]/.test(text) ? "#4EC9B0" : "#9CDCFE"
+    let color = syntax.text
+    if (comment) color = syntax.comment
+    else if (string) color = /^\s*:/.test(line.slice(at + text.length)) ? syntax.key : syntax.string
+    else if (tag) color = /^<\/?[A-Z]/.test(text) ? syntax.component : syntax.tag
+    else if (control) color = syntax.control
+    else if (storage) color = syntax.storage
+    else if (num) color = syntax.num
+    else if (fn) color = syntax.fn
+    else if (prop) color = syntax.prop
+    else if (ident) color = /^[A-Z]/.test(text) ? syntax.component : syntax.prop
     out.push(
       <span key={at} style={{ color }}>
         {text}
@@ -655,3 +639,248 @@ export function Window({
     </div>
   )
 }
+
+/* ----------------------------------------------------------------- terminal + Neovim (Esa) */
+
+/** A Tokyo Night-style palette, the kind of theme a Neovim setup ships with. */
+export const NV = {
+  bg: "#1A1B26",
+  bar: "#16161E",
+  panel: "#1F2335",
+  fg: "#C0CAF5",
+  dim: "#565F89",
+  gutter: "#3B4261",
+  cursorLine: "#24283B",
+  lineNr: "#FF9E64",
+  blue: "#7AA2F7",
+  cyan: "#7DCFFF",
+  teal: "#73DACA",
+  green: "#9ECE6A",
+  purple: "#BB9AF7",
+  orange: "#FF9E64",
+  yellow: "#E0AF68",
+  red: "#F7768E",
+}
+
+const NVIM_SYNTAX: Syntax = {
+  text: NV.fg,
+  comment: NV.dim,
+  string: NV.green,
+  key: NV.teal,
+  component: "#2AC3DE",
+  tag: NV.red,
+  control: NV.purple,
+  storage: NV.purple,
+  num: NV.orange,
+  fn: NV.blue,
+  prop: NV.teal,
+}
+
+export type NvimLine =
+  | string
+  | {
+      text: string
+      /** Plain text in one colour (markdown, prose); otherwise highlighted as code. */
+      color?: string
+      bold?: boolean
+      italic?: boolean
+      scale?: number
+    }
+
+/**
+ * A Neovim buffer: number + relativenumber (the cursor line shows its absolute number),
+ * the cursor line, a block cursor, and "~" past the end of the file.
+ */
+export function NvimBuffer({
+  lines,
+  size,
+  current = 1,
+  start = 1,
+  filler = true,
+}: {
+  lines: NvimLine[]
+  size: number
+  /** The cursor line, in file line numbers (so counted from `start`). */
+  current?: number
+  /** File line number of the first line shown. */
+  start?: number
+  /** Draw Neovim's "~" lines below the end of the buffer. */
+  filler?: boolean
+}) {
+  return (
+    <div className="font-mono" style={{ fontSize: cq(size), lineHeight: 1.55 }}>
+      {lines.map((raw, at) => {
+        const line = typeof raw === "string" ? { text: raw } : raw
+        const number = start + at
+        const here = number === current
+        return (
+          <div key={at} className="flex items-baseline" style={{ background: here ? NV.cursorLine : undefined }}>
+            <span
+              className={`w-[3.6em] shrink-0 select-none pr-[1.1em] ${here ? "text-left font-semibold" : "text-right"}`}
+              style={{ color: here ? NV.lineNr : NV.gutter, fontSize: "0.8em", paddingLeft: here ? "0.9em" : undefined }}
+            >
+              {here ? number : Math.abs(number - current)}
+            </span>
+            <span
+              className="relative whitespace-pre"
+              style={{
+                fontSize: line.scale ? `${line.scale}em` : undefined,
+                lineHeight: line.scale ? 1.12 : undefined,
+                color: line.color ?? NV.fg,
+                fontWeight: line.bold ? 700 : undefined,
+                fontStyle: line.italic ? "italic" : undefined,
+                letterSpacing: line.scale ? "-0.03em" : undefined,
+              }}
+            >
+              {line.color ? line.text : highlight(line.text, NVIM_SYNTAX)}
+              {here && (
+                <span
+                  aria-hidden="true"
+                  className="absolute left-0 top-[0.08em] h-[1.25em] w-[1ch] bg-[#E4F2FF] mix-blend-difference"
+                  style={{ left: `${line.text.length - line.text.trimStart().length}ch` }}
+                />
+              )}
+              {!line.text && " "}
+            </span>
+          </div>
+        )
+      })}
+      {Array.from({ length: filler ? 40 : 0 }, (_, at) => (
+        <div key={`tilde-${at}`} className="select-none pl-[0.4em]" style={{ color: NV.gutter }}>
+          ~
+        </div>
+      ))}
+    </div>
+  )
+}
+
+type Status = { mode: "NORMAL" | "INSERT" | "TERMINAL"; file: string; branch?: string; right: string[] }
+
+const MODE_COLOR = { NORMAL: NV.blue, INSERT: NV.green, TERMINAL: NV.green }
+
+/** A lualine-style status line; inactive windows get the quiet version. */
+function Statusline({ status, active }: { status: Status; active: boolean }) {
+  if (!active)
+    return (
+      <div className="flex h-[1.7cqw] shrink-0 items-center justify-between px-[1cqw] font-mono text-[0.72cqw]" style={{ background: NV.bar, color: NV.dim }}>
+        <span>{status.file}</span>
+        <span>{status.right[status.right.length - 1]}</span>
+      </div>
+    )
+  const mode = MODE_COLOR[status.mode]
+  return (
+    <div className="flex h-[1.7cqw] shrink-0 items-stretch justify-between font-mono text-[0.72cqw]" style={{ background: NV.panel, color: NV.fg }}>
+      <span className="flex items-stretch">
+        <span className="flex items-center px-[0.9cqw] font-bold" style={{ background: mode, color: NV.bar }}>
+          {status.mode}
+        </span>
+        {status.branch && (
+          <span className="flex items-center px-[0.9cqw]" style={{ background: NV.gutter, color: mode }}>
+            {status.branch}
+          </span>
+        )}
+        <span className="flex items-center px-[0.9cqw]">{status.file}</span>
+      </span>
+      <span className="flex items-stretch">
+        {status.right.map((part, at) => (
+          <span
+            key={part}
+            className="flex items-center px-[0.9cqw]"
+            style={
+              at === status.right.length - 1
+                ? { background: mode, color: NV.bar, fontWeight: 700 }
+                : at === status.right.length - 2
+                  ? { background: NV.gutter, color: mode }
+                  : { color: NV.dim }
+            }
+          >
+            {part}
+          </span>
+        ))}
+      </span>
+    </div>
+  )
+}
+
+/** A terminal running Neovim, full slide: title bar, buffer line, windows, status lines, command line. */
+export function Nvim({
+  title,
+  buffers,
+  active = 0,
+  status,
+  split,
+  splitStatus,
+  splitHeight = 12,
+  focus = "main",
+  cmdline = "",
+  style,
+  children,
+}: {
+  title: string
+  buffers: string[]
+  active?: number
+  status: Status
+  /** A second window below (usually :terminal). */
+  split?: ReactNode
+  splitStatus?: Status
+  splitHeight?: number
+  focus?: "main" | "split"
+  cmdline?: ReactNode
+  style?: CSSProperties
+  children: ReactNode
+}) {
+  return (
+    <div className="absolute inset-0 flex flex-col overflow-hidden font-mono" style={{ background: NV.bg, color: NV.fg, ...style }}>
+      <div className="relative flex h-[2.2cqw] shrink-0 items-center justify-center" style={{ background: "#101014" }}>
+        <span className="absolute left-[1cqw] flex gap-[0.42cqw]">
+          {["#FF5F57", "#FEBC2E", "#28C840"].map((color) => (
+            <span key={color} className="size-[0.72cqw] rounded-full" style={{ background: color }} />
+          ))}
+        </span>
+        <span className="font-sans text-[0.72cqw]" style={{ color: "#8A8FA3" }}>
+          {title}
+        </span>
+      </div>
+      <div className="flex h-[1.8cqw] shrink-0 items-stretch text-[0.74cqw]" style={{ background: NV.bar }}>
+        {buffers.map((name, at) => (
+          <span
+            key={name}
+            className="flex items-center gap-[0.5cqw] border-r px-[1cqw]"
+            style={{
+              borderColor: NV.bg,
+              background: at === active ? NV.bg : undefined,
+              color: at === active ? NV.fg : NV.dim,
+              boxShadow: at === active ? `inset 0 0.12cqw 0 ${NV.blue}` : undefined,
+            }}
+          >
+            <span style={{ color: at === active ? NV.blue : NV.gutter }}>{at + 1}</span>
+            {name}
+          </span>
+        ))}
+        <span className="flex-1" />
+      </div>
+      <div className="relative min-h-0 flex-1 overflow-hidden">{children}</div>
+      <Statusline status={status} active={!split || focus === "main"} />
+      {split && splitStatus && (
+        <>
+          <div className="relative shrink-0 overflow-hidden px-[1cqw] pt-[0.6cqw]" style={{ height: cq(splitHeight) }}>
+            {split}
+          </div>
+          <Statusline status={splitStatus} active={focus === "split"} />
+        </>
+      )}
+      <div className="flex h-[1.7cqw] shrink-0 items-center px-[1cqw] text-[0.78cqw]" style={{ color: NV.fg }}>
+        {cmdline}
+      </div>
+    </div>
+  )
+}
+
+/** Shell prompt inside Neovim's :terminal. */
+export const NvPrompt = ({ cwd = "~/talk", children }: { cwd?: string; children?: ReactNode }) => (
+  <>
+    <span style={{ color: NV.blue }}>{cwd}</span>
+    <span style={{ color: NV.purple }}> ❯ </span>
+    <span style={{ color: NV.fg }}>{children}</span>
+  </>
+)

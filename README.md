@@ -46,13 +46,16 @@ Tombol **Edit canvas** di header (atau tekan **E**) membuka editor di atas slide
 
 - **Klik** elemen apa pun (judul, mock Figma/terminal, tombol, foto) untuk memilihnya; **drag** untuk memindahkan, dengan smart guide merah ke tepi/tengah slide dan elemen tambahan (tahan ⌘/Ctrl untuk tanpa snap, ⇧ untuk lurus). Handle sudut = scale (elemen slide) atau resize (elemen tambahan; gambar tetap proporsional), handle bulat di bawah = rotate (⇧ = kelipatan 15°). Panah = geser 0,1 (⇧ = 1). **⇧Enter** / *Select group* memilih grup di sekitarnya, *Select inside* masuk ke dalamnya.
 - **Double-click** teks untuk mengetik langsung di canvas (⌘Enter / Esc selesai).
+- **Copy / paste / duplicate:** ⌘C, ⌘X, ⌘V (juga ke slide lain, dan antar tab di browser yang sama), ⌘D, atau **tahan ⌥/Alt sambil drag** untuk menarik salinannya. Teks milik slide disalin jadi text box yang bisa diedit (font, ukuran, warna, spasi huruf sama); gambar, ikon dan grup disalin sebagai *live copy* yang ikut desain aslinya.
+- **Multi-select:** ⇧-click, atau drag di area kosong (marquee); ⌘A memilih semua elemen tambahan. Drag/panah/Delete berlaku untuk semuanya, plus **align** (kiri/tengah/kanan/atas/tengah/bawah) ke sesama pilihan, atau ke slide kalau cuma satu.
+- **Klik kanan** untuk menu: Edit text, Copy, Cut, Paste, Duplicate, urutan layer (⌘] / ⌘[ ke depan/belakang), Select group, Back to original, Delete/Hide.
 - **Tambah:** Text (**T**), Image placeholder, Shape (**R** kotak, **O** elips). Placeholder diisi dengan drop foto ke slide, paste (⌘V), atau *Upload image*; foto juga bisa menggantikan gambar yang ada di slide.
 - **Font:** pilih font deck (Funnel Sans, Inter, Geist Mono), Google Fonts (daftar + ketik nama font apa pun), atau **upload file font** (.woff2/.woff/.ttf/.otf, maks 1,4 MB; atau drop file font ke slide). Font yang ditambahkan tersimpan untuk semua orang.
-- Panel kanan: posisi/ukuran dalam px slide 1920×1080, rotate, opacity, ukuran/weight/warna/rata teks, fill/radius, urutan layer, duplicate (⌘D), hapus. **Delete** pada elemen slide = sembunyikan (bisa dimunculkan lagi lewat *Show hidden*). ⌘Z / ⇧⌘Z undo/redo.
-- **Tampilan lama aman:** slide tetap dirender dari `deck.tsx`; edit disimpan sebagai lapisan terpisah per slide (perubahan elemen slide + elemen tambahan), jadi slide tanpa edit tampil persis seperti sebelumnya (dicek pixel per pixel, 28 slide), dan **Reset slide to original** / *Original* per elemen mengembalikannya.
+- Panel kanan: posisi/ukuran dalam px slide 1920×1080, rotate, opacity, ukuran/weight/warna/rata teks, fill/radius, urutan layer (Front/Up/Down/Back), Duplicate/Copy, hapus. **Delete** pada elemen slide = sembunyikan (bisa dimunculkan lagi lewat *Show hidden*). ⌘Z / ⇧⌘Z undo/redo.
+- **Tampilan lama aman:** slide tetap dirender dari `deck.tsx`; edit disimpan sebagai lapisan terpisah per slide (perubahan elemen slide + elemen tambahan), jadi slide tanpa edit tampil persis seperti sebelumnya (dicek pixel per pixel, 28 slide v15), dan **Reset slide to original** / *Original* per elemen mengembalikannya.
 - Tersimpan untuk semua (D1 `canvas`, `canvas_images`, `canvas_fonts`), langsung muncul di deck lain lewat bridge, di presenter view, thumbnail, dan estimasi waktu. Build preview tanpa server: `VITE_CANVAS_LOCAL=1` atau `?canvas=local` (tersimpan di browser saja).
 - Elemen slide dikenali dari posisinya di DOM slide + nama tag. Kalau `deck.tsx` untuk slide itu diubah, edit lama bisa tidak cocok lagi (dilewati, bukan salah tempat): minta Claude "bake canvas" dulu sebelum mengubah source slide itu.
-- Kode: `src/app/canvas.ts` (model, simpan, terapkan ke DOM), `src/app/CanvasLayers.tsx`, `src/app/CanvasEditor.tsx`; API `/canvas`, `/canvas/:slide`, `/canvas/images`, `/canvas/fonts`.
+- Kode: `src/app/canvas.ts` (model, simpan, terapkan ke DOM), `src/app/CanvasLayers.tsx` (elemen tambahan + live copy), `src/app/CanvasEditor.tsx`; API `/canvas`, `/canvas/:slide`, `/canvas/images`, `/canvas/fonts`.
 
 ## Review bareng (komentar per slide)
 
@@ -126,6 +129,7 @@ Presenter view memakai `?presenter` di URL yang sama, jadi tidak perlu route tam
 - `src/app/Presenter.tsx` — presenter view
 - `src/app/sync.ts` — sinkron slide antar jendela (BroadcastChannel)
 - `src/app/outputs.ts` — screenshot slide 14 (IndexedDB + file di `src/imports/outputs/`)
+- `src/imports/people/` (foto `ryo`, `esa`) dan `src/imports/logos/` — slide perkenalan "Hi, I'm …". Logo dicari dari nama file (`nd-studio`, `riung-connect`, `find-ur-spark`, `menolak-ngantor`, `bandlab`; .svg/.webp/.png/.jpg). Tanpa file, nama tempatnya ditulis sebagai teks.
 - `src/app/review.ts`, `src/app/Review.tsx` — komentar di deck (backend sendiri)
 - `src/app/overrides.ts` — fix teks live (Fix now) + cache
 - `src/app/api.ts` — alamat API + `apiCall` (client id, review key)

@@ -25,3 +25,6 @@ dist-artifact/
 dist-local/
 .wrangler/
 .dev.vars*
+
+# Preview-only snapshot of the live deck (photos): never in the repo
+src/app/preview-snapshot.json

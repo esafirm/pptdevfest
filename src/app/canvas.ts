@@ -36,7 +36,7 @@ export type NodeEdit = {
   src?: string
 }
 
-export type LayerKind = "text" | "image" | "shape"
+export type LayerKind = "text" | "image" | "shape" | "clone"
 
 export type Layer = {
   id: string
@@ -54,12 +54,20 @@ export type Layer = {
   color?: string
   align?: "left" | "center" | "right"
   line?: number
+  /** letter-spacing in em */
+  track?: number
   image?: string | null
   fit?: "cover" | "contain"
   label?: string
   fill?: string
   radius?: number
   ellipse?: boolean
+  /** clone: a live copy of one of a slide's own elements (slide id, element path, tag, natural size). */
+  from?: string
+  path?: string
+  tag?: string
+  sw?: number
+  sh?: number
 }
 
 export type CanvasDoc = { nodes: Record<string, NodeEdit>; layers: Layer[] }
@@ -501,8 +509,8 @@ export async function removeFont(id: string) {
 
 export type Selection = { kind: "layer"; id: string } | { kind: "node"; path: string }
 
-type Ui = { selection: Selection | null; editing: Selection | null }
-let ui: Ui = { selection: null, editing: null }
+type Ui = { selected: Selection[]; editing: Selection | null }
+let ui: Ui = { selected: [], editing: null }
 const uiListeners = new Set<() => void>()
 
 /** The editor state outside React (key handlers). */
@@ -521,6 +529,29 @@ export function useCanvasUi() {
     },
     () => ui,
   )
+}
+
+/** The element the panel shows: the last one selected. */
+export const primaryOf = (selected: Selection[]) => (selected.length ? selected[selected.length - 1] : null)
+
+export const keyOf = (item: Selection) => (item.kind === "layer" ? `l:${item.id}` : `n:${item.path}`)
+
+/* ------------------------------------------------------------ clipboard (this browser, across slides and tabs) */
+
+const CLIPBOARD = "vpe-canvas-clipboard"
+export type Clip = { from: string; layers: Layer[] }
+
+export function setClipboard(clip: Clip) {
+  writeLocal(CLIPBOARD, JSON.stringify(clip))
+}
+
+export function readClipboard(): Clip | null {
+  try {
+    const parsed = JSON.parse(readLocal(CLIPBOARD) || "null")
+    return parsed && Array.isArray(parsed.layers) && typeof parsed.from === "string" ? parsed : null
+  } catch {
+    return null
+  }
 }
 
 export const sameSelection = (a: Selection | null, b: Selection | null) =>
@@ -604,6 +635,29 @@ export function addLayer(slide: string, layer: Layer) {
   setDoc(slide, { ...doc, layers: [...doc.layers, layer] })
 }
 
+export function addLayers(slide: string, layers: Layer[]) {
+  const doc = canvasDoc(slide)
+  setDoc(slide, { ...doc, layers: [...doc.layers, ...layers] })
+}
+
+export function removeLayers(slide: string, ids: string[]) {
+  const doc = canvasDoc(slide)
+  setDoc(slide, { ...doc, layers: doc.layers.filter((layer) => !ids.includes(layer.id)) })
+}
+
+/** Several changes at once (moving a multi-selection): one save, one undo step. */
+export function patchMany(slide: string, layers: Record<string, Partial<Layer>>, nodes: Record<string, { tag: string; patch: Partial<NodeEdit> }>) {
+  const doc = canvasDoc(slide)
+  const nextNodes = { ...doc.nodes }
+  for (const [path, { tag, patch }] of Object.entries(nodes)) {
+    const next: NodeEdit = { ...(nextNodes[path] ?? { tag }), ...patch, tag }
+    for (const key of Object.keys(next) as (keyof NodeEdit)[]) if (next[key] === undefined) delete next[key]
+    if (Object.keys(next).length <= 1) delete nextNodes[path]
+    else nextNodes[path] = next
+  }
+  setDoc(slide, { nodes: nextNodes, layers: doc.layers.map((layer) => (layers[layer.id] ? { ...layer, ...layers[layer.id] } : layer)) })
+}
+
 export function removeLayer(slide: string, id: string) {
   const doc = canvasDoc(slide)
   setDoc(slide, { ...doc, layers: doc.layers.filter((layer) => layer.id !== id) })
@@ -612,7 +666,7 @@ export function removeLayer(slide: string, id: string) {
 export function moveLayer(slide: string, id: string, by: number) {
   const doc = canvasDoc(slide)
   const at = doc.layers.findIndex((layer) => layer.id === id)
-  const to = Math.max(0, Math.min(doc.layers.length - 1, at + by))
+  const to = Math.max(0, Math.min(doc.layers.length - 1, by === Infinity ? doc.layers.length - 1 : by === -Infinity ? 0 : at + by))
   if (at < 0 || to === at) return
   const layers = [...doc.layers]
   const [layer] = layers.splice(at, 1)
