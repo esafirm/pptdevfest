@@ -72,6 +72,9 @@ export function NotesBlock({
     void run(() => saveNote(slide, text))
   }
   const canSave = draft !== null && (slide.custom ? true : draft.trim().length > 0)
+  const at = slides.findIndex((item) => item.id === slide.id)
+  const next = at >= 0 ? slides[at + 1] : undefined
+  const handoff = next && next.speaker !== slide.speaker ? next.speaker : null
 
   if (draft !== null)
     return (
@@ -109,7 +112,9 @@ export function NotesBlock({
 
   return (
     <div>
-      <p className={`whitespace-pre-line ${className}`}>{note || <span className="text-[#6F6F6F]">No notes yet.</span>}</p>
+      <SpeakerTag speaker={slide.speaker} />
+      {note && <p className={`whitespace-pre-line ${className}`}>{note}</p>}
+      {handoff && <SpeakerTag speaker={handoff} next />}
       {editable && (
         <div className="mt-4 flex flex-wrap items-center gap-3 text-xs text-[#8A8A8A]">
           <button onClick={() => setDraft(note)} className={pill}>
@@ -132,6 +137,17 @@ export function NotesBlock({
         </div>
       )}
     </div>
+  )
+}
+
+/** Who talks on this slide (“● Ryo”), or with `next`, who takes the next slide (“→ Esa”). */
+function SpeakerTag({ speaker, next }: { speaker: Slide["speaker"]; next?: boolean }) {
+  return (
+    <p className={`flex items-center gap-1.5 text-xs font-semibold text-[#DCDCDC] ${next ? "mt-3" : "mb-2"}`}>
+      {next && <span className="text-[#8A8A8A]">→</span>}
+      <span className="size-2 rounded-full" style={{ background: speakerColor[speaker] }} />
+      {speaker}
+    </p>
   )
 }
 
